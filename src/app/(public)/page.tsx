@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { ROUTES } from "@/config/routes";
 import { siteConfig } from "@/config/site";
+import CookingChaos from "@/features/cooking-chaos/CookingChaos";
 
 export const metadata: Metadata = {
   alternates: { canonical: ROUTES.home },
@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 
 const jsonLd = {
   "@context": "https://schema.org",
-  "@type": "WebSite",
+  "@type": "VideoGame",
   name: siteConfig.name,
   description: siteConfig.description,
   url: siteConfig.url,
@@ -18,23 +18,16 @@ const jsonLd = {
 
 export default function HomePage() {
   return (
-    <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col items-start justify-center gap-6 px-6 py-16">
+    <main className="flex flex-1 flex-col">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{
           __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c"),
         }}
       />
-      <h1 className="text-4xl font-semibold tracking-tight">
-        {siteConfig.name}
-      </h1>
-      <p className="text-lg opacity-70">{siteConfig.description}</p>
-      <Link
-        href={ROUTES.login}
-        className="rounded-md bg-foreground px-5 py-2.5 font-medium text-background hover:opacity-90"
-      >
-        Đăng nhập
-      </Link>
+      <h1 className="sr-only">{siteConfig.title}</h1>
+      <p className="sr-only">{siteConfig.description}</p>
+      <CookingChaos />
     </main>
   );
 }

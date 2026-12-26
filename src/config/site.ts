@@ -9,10 +9,10 @@ function resolveSiteUrl() {
 
 /** Thông tin dùng cho SEO. Chỉ import ở server vì SITE_URL không có trên client. */
 export const siteConfig = {
-  name: "Eternal Rift",
-  title: "Eternal Rift – Action RPG Roguelite vượt dungeon",
+  name: "Cooking Chaos",
+  title: "Cooking Chaos – Bếp Náo Loạn, game nấu ăn vỉa hè",
   description:
-    "Vượt dungeon 15 wave, chọn một nâng cấp sau mỗi wave, săn trang bị và chơi lại để mạnh hơn.",
+    "Thái, nấu và giao món Việt trước khi khách nổi cáu. Chơi một mình hoặc hai người chung máy, và coi chừng con gấu mèo chuyên chôm đồ.",
   locale: "vi_VN",
   url: resolveSiteUrl(),
 };
