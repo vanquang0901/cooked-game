@@ -1,4 +1,4 @@
-import type { ChaosId, LandId, LevelDef, LevelMood, RecipeId } from "../types";
+import type { ChaosId, LandId, LevelDef, LevelMood, RecipeId, Twist } from "../types";
 
 /**
  * Màn chơi của chín vùng đất mới. Chú giải bản đồ nằm ở đầu `levels.ts`.
@@ -8,7 +8,8 @@ import type { ChaosId, LandId, LevelDef, LevelMood, RecipeId } from "../types";
  *   2. thêm món, bắt đầu phải nấu song song;
  *   3. bếp có bố cục lạ (sông, hồ, ngõ hẹp, vách đá...) và rắc rối xuất hiện;
  *   4. một bố cục lạ nữa, lần này buộc phải chuyền đồ hoặc bưng nồi qua lại giữa hai nửa bếp;
- *   5. cả thực đơn cùng mọi rắc rối.
+ *   5. cả thực đơn cùng mọi rắc rối, trong một căn bếp tự biến đổi: băng chuyền, mâm xoay,
+ *      sàn ngập, sàn đóng băng... mỗi vùng một kiểu, kèm các sự kiện bất ngờ riêng.
  *
  * Mốc sao được đo bằng bot chơi thử (xem `sim/lands.test.ts`), không ước lượng bằng tay.
  */
@@ -28,6 +29,8 @@ interface Spec {
   patience: number;
   chaos?: ChaosId[];
   gap?: LevelDef["gap"];
+  /** Căn bếp tự biến đổi: chỉ màn cuối của mỗi vùng mới có. */
+  twist?: Twist;
 }
 
 /** Nhịp chung theo thứ tự màn trong vùng: thời gian, số đĩa, nhịp đơn, nhịp rắc rối. */
@@ -60,6 +63,7 @@ function land(id: LandId, specs: Spec[]): LevelDef[] {
       stars: sp.stars,
       mood: sp.mood,
       ...(sp.gap ? { gap: sp.gap } : {}),
+      ...(sp.twist ? { twist: sp.twist } : {}),
     };
   });
 }
@@ -147,7 +151,7 @@ export const LAND_LEVELS: LevelDef[] = [
       id: "mt-hoi-cho",
       name: "Hội chợ miệt vườn",
       tagline: "Lẩu mắm đãi cả làng",
-      tip: "Cả thực đơn miền Tây cùng lúc. Một nồi đất kho được cả cá lẫn tôm cho lẩu mắm, đừng để nồi nào nằm không.",
+      tip: "Cả thực đơn miền Tây cùng lúc, lại đúng mùa nước nổi: nước tràn vào từng mảng sàn, lội qua rất chậm. Một nồi đất kho được cả cá lẫn tôm cho lẩu mắm, đừng để nồi nào nằm không.",
       map: [
         "#gfs#OOO#P#BB##",
         "#.............W",
@@ -158,10 +162,11 @@ export const LAND_LEVELS: LevelDef[] = [
         "#.............#",
       ],
       recipes: ["cakho", "tomrim", "canhchua", "laumam"],
-      stars: [100, 220, 340],
+      stars: [90, 210, 330],
       mood: "festival",
       patience: 90,
-      chaos: ["rush", "thief", "slippery", "bigfire", "vip"],
+      chaos: ["rush", "thief", "bigfire", "vip", "pipe", "shortage"],
+      twist: { kind: "zone", effect: "flood", size: [6, 3], every: [14, 20], last: 10 },
     },
   ]),
 
@@ -247,13 +252,13 @@ export const LAND_LEVELS: LevelDef[] = [
       id: "pq-le-hoi",
       name: "Lễ hội biển",
       tagline: "Mẹt hải sản ngập tràn",
-      tip: "Bốn vỉ nướng, bốn món. Vỉ nào cũng đòi lật và đòi gắp đúng lúc, nên đừng nướng nhiều hơn số bạn trông nổi.",
+      tip: "Bốn vỉ nướng, bốn món, và một băng chuyền chạy vòng giữa bếp: đặt đĩa hay hải sản lên là nó tự đi một vòng tới tay bạn mình. Đừng nướng nhiều hơn số vỉ bạn trông nổi.",
       map: [
         "#sqo#GG#GG#BB##",
         "#.............W",
         "#.............D",
-        "L...##...##...#",
-        "K.............#",
+        "L....>>>>V....#",
+        "K....^<<<<....#",
         "#cr.1.....2...T",
         "#.............#",
       ],
@@ -261,7 +266,7 @@ export const LAND_LEVELS: LevelDef[] = [
       stars: [80, 190, 300],
       mood: "festival",
       patience: 82,
-      chaos: ["rush", "thief", "blackout", "bigfire", "vip"],
+      chaos: ["rush", "thief", "blackout", "bigfire", "vip", "dizzy"],
     },
   ]),
 
@@ -348,7 +353,7 @@ export const LAND_LEVELS: LevelDef[] = [
       id: "dl-festival-hoa",
       name: "Festival hoa",
       tagline: "Cả thành phố xuống phố",
-      tip: "Khách vừa đòi sinh tố vừa đòi bánh tráng nướng. Sinh tố làm nhanh, hãy dùng nó để giữ chuỗi giao món.",
+      tip: "Sương muối Đà Lạt làm sàn đóng băng từng mảng: bước lên là trượt dài. Mất điện thì máy xay đứng im, lúc ấy hãy lo bánh tráng nướng. Sinh tố làm nhanh, dùng nó để giữ chuỗi giao món.",
       map: [
         "#da#XX#u#GG#F##",
         "#.............W",
@@ -362,7 +367,8 @@ export const LAND_LEVELS: LevelDef[] = [
       stars: [90, 210, 330],
       mood: "festival",
       patience: 74,
-      chaos: ["rush", "thief", "blackout", "slippery", "vip"],
+      chaos: ["rush", "thief", "blackout", "vip", "shortage"],
+      twist: { kind: "zone", effect: "ice", size: [5, 3], every: [14, 20], last: 9 },
     },
   ]),
 
@@ -447,21 +453,22 @@ export const LAND_LEVELS: LevelDef[] = [
       id: "tn-cong-chieng",
       name: "Đêm cồng chiêng",
       tagline: "Lửa trại và cà phê",
-      tip: "Đêm hội của buôn làng: cà phê bán như nước, gà nướng không ngơi tay. Cà phê đen làm nhanh nhất, hãy để nó nối chuỗi giao món.",
+      tip: "Đêm hội cồng chiêng: mỗi hồi chiêng, bốn bàn sơ chế giữa bếp lại đổi chỗ cho nhau. Cối xay vừa ở bên này đã sang bên kia, nhìn bệ đỏ vàng mà tìm. Cà phê đen làm nhanh nhất, hãy để nó nối chuỗi giao món.",
       map: [
-        "#ku#AA#HHH#GG##",
+        "#ku#hx#HHH#GG##",
         "#.............W",
         "#.............D",
-        "B..#hxrc#.....#",
-        "B.............L",
+        "r.....AB......#",
+        "c.....BA......L",
         "#.1.........2.K",
         "T.............#",
       ],
       recipes: ["capheden", "caphesua", "ganuong", "goiga"],
-      stars: [80, 180, 280],
+      stars: [80, 170, 270],
       mood: "festival",
       patience: 80,
-      chaos: ["rush", "thief", "blackout", "bigfire", "vip"],
+      chaos: ["rush", "thief", "blackout", "bigfire", "vip", "dizzy"],
+      twist: { kind: "carousel", name: "Bàn sơ chế đổi chỗ", ring: [[6, 3], [7, 3], [7, 4], [6, 4]], every: 18 },
     },
   ]),
 
@@ -546,7 +553,7 @@ export const LAND_LEVELS: LevelDef[] = [
       id: "ha-dem-hoa-dang",
       name: "Đêm hoa đăng",
       tagline: "Đèn lồng soi mặt sông Hoài",
-      tip: "Bốn món Hội An cùng lúc. Chảo dầu chiên hai thứ một lượt: thả cả tôm lẫn hoành thánh vào cho đỡ phí lửa.",
+      tip: "Triều cường sông Hoài: nước tràn thành một dải ngang qua bếp, lội qua rất chậm, hãy chờ nước rút hoặc đi nhanh trước khi nó lên. Chảo dầu chiên hai thứ một lượt: thả cả tôm lẫn hoành thánh vào cho đỡ phí lửa.",
       map: [
         "#wsim#YY#PP#gh#",
         "#.............W",
@@ -557,10 +564,11 @@ export const LAND_LEVELS: LevelDef[] = [
         "T.............#",
       ],
       recipes: ["hoanhthanh", "caolau", "comga", "miquang"],
-      stars: [110, 240, 380],
+      stars: [100, 220, 350],
       mood: "festival",
       patience: 84,
-      chaos: ["rush", "thief", "slippery", "bigfire", "vip"],
+      chaos: ["rush", "thief", "bigfire", "vip", "pipe", "dizzy"],
+      twist: { kind: "zone", effect: "flood", size: [15, 2], every: [15, 21], last: 8 },
     },
   ]),
 
@@ -646,21 +654,22 @@ export const LAND_LEVELS: LevelDef[] = [
       id: "hue-yen-tiec",
       name: "Yến tiệc cung đình",
       tagline: "Mâm cỗ trăm món",
-      tip: "Ba xửng hấp, hai nồi nước lèo. Xửng không bao giờ khét nên hãy hấp sẵn bột, tôm và hến từ sớm cho các đơn sau.",
+      tip: "Mâm xoay cung đình: hai xửng hấp và hai nồi nước lèo đứng trên mâm giữa bếp, cứ một lúc lại xoay một nấc, nồi của bạn sẽ sang cạnh bên. Xửng không bao giờ khét nên hãy hấp sẵn bột, tôm và hến từ sớm.",
       map: [
-        "#js#SSS#PP#vm##",
+        "#js#gzr#S#vm###",
         "#.............W",
         "#.............D",
-        "B..#gzr#..##..#",
-        "B.............L",
+        "B.....SP......#",
+        "B.....PS......L",
         "#.1.........2.K",
         "T.............#",
       ],
       recipes: ["banhbeo", "comhen", "bunbo", "banhnam"],
-      stars: [110, 260, 410],
+      stars: [100, 230, 360],
       mood: "festival",
       patience: 90,
-      chaos: ["rush", "thief", "blackout", "slippery", "vip"],
+      chaos: ["rush", "thief", "blackout", "slippery", "vip", "shortage"],
+      twist: { kind: "carousel", name: "Mâm xoay cung đình", ring: [[6, 3], [7, 3], [7, 4], [6, 4]], every: 20 },
     },
   ]),
 
@@ -744,7 +753,7 @@ export const LAND_LEVELS: LevelDef[] = [
       id: "hn-ho-guom",
       name: "Đêm Hồ Gươm",
       tagline: "Phố đi bộ đông nghịt",
-      tip: "Cả phố cổ kéo ra phố đi bộ. Chơi hai người thì một người đứng quạt chả, người kia lo bún và đậu.",
+      tip: "Mưa phùn hắt vào làm sàn ướt nhẹp từng mảng: chạy qua là trượt. Ống nước cũ của phố cổ cũng hay vỡ, tay không tới bồn rửa bấm phím Làm để sửa. Chơi hai người thì một người đứng quạt chả, người kia lo bún và đậu.",
       map: [
         "#vy3m#QQ#PP#Y##",
         "#.............W",
@@ -755,10 +764,11 @@ export const LAND_LEVELS: LevelDef[] = [
         "T.............#",
       ],
       recipes: ["buncha", "bundau", "banhmicha", "bunchadb"],
-      stars: [100, 220, 340],
+      stars: [90, 210, 330],
       mood: "festival",
       patience: 86,
-      chaos: ["rush", "thief", "blackout", "slippery", "vip"],
+      chaos: ["rush", "thief", "blackout", "vip", "pipe", "shortage"],
+      twist: { kind: "zone", effect: "slick", size: [8, 3], every: [12, 18], last: 10 },
     },
   ]),
 
@@ -845,21 +855,22 @@ export const LAND_LEVELS: LevelDef[] = [
       id: "hl-du-thuyen",
       name: "Du thuyền trên vịnh",
       tagline: "Tiệc hải sản giữa kỳ quan",
-      tip: "Sóng làm sàn tàu trơn và khách thì toàn người sành ăn. Chả mực là món nào cũng cần: hãy luôn có một mẻ đang giã hoặc đang chiên.",
+      tip: "Mỗi lần du thuyền quay mũi, bốn thùng hàng giữa boong lại xoay một nấc: nhìn món bày trên thùng mà lấy cho đúng. Chả mực là món nào cũng cần: hãy luôn có một mẻ đang giã hoặc đang chiên.",
       map: [
         "#4jx#MM#YY#SGP#",
         "#.............W",
         "#.............D",
-        "B..#v5sr#.##..#",
-        "#.............L",
+        "B..#..v5..##..#",
+        "#.....rs......L",
         "#.1.........2.K",
         "T.............#",
       ],
       recipes: ["xoichamuc", "banhcuon", "haunuong", "bunhaisan"],
-      stars: [100, 240, 370],
+      stars: [100, 230, 360],
       mood: "festival",
       patience: 94,
-      chaos: ["rush", "thief", "blackout", "slippery", "bigfire", "vip"],
+      chaos: ["rush", "thief", "slippery", "bigfire", "vip", "dizzy", "pipe"],
+      twist: { kind: "carousel", name: "Tàu quay mũi", ring: [[6, 3], [7, 3], [7, 4], [6, 4]], every: 16 },
     },
   ]),
 
@@ -946,7 +957,7 @@ export const LAND_LEVELS: LevelDef[] = [
       id: "tb-fansipan",
       name: "Nóc nhà Đông Dương",
       tagline: "Mâm cỗ vùng cao",
-      tip: "Màn cuối của hành trình! Mâm cỗ vùng cao cần trâu gác bếp, xôi, ngô nướng và chẩm chéo: bốn dụng cụ cho một mâm. Treo trâu lên gác bếp ngay từ giây đầu tiên.",
+      tip: "Màn cuối của hành trình! Trên đỉnh Fansipan sàn đóng băng từng mảng lớn, bước lên là trượt. Mâm cỗ vùng cao cần trâu gác bếp, xôi, ngô nướng và chẩm chéo: treo trâu lên gác bếp ngay từ giây đầu tiên.",
       map: [
         "#6mx8#UUU#S#GG#",
         "#.............W",
@@ -957,10 +968,11 @@ export const LAND_LEVELS: LevelDef[] = [
         "T.............#",
       ],
       recipes: ["ngonuong", "traugacbep", "thitxien", "xoingusac", "mamvungcao"],
-      stars: [90, 200, 320],
+      stars: [70, 160, 250],
       mood: "festival",
       patience: 100,
-      chaos: ["rush", "thief", "blackout", "slippery", "bigfire", "vip"],
+      chaos: ["rush", "thief", "blackout", "bigfire", "vip", "shortage", "dizzy"],
+      twist: { kind: "zone", effect: "ice", size: [7, 4], every: [13, 18], last: 10 },
     },
   ]),
 ];

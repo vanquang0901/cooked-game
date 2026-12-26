@@ -101,6 +101,8 @@ export interface WareDef {
   flip?: number;
   /** Nồi/chảo nhấc được khỏi bếp: tay không bấm Lấy là cầm cả nồi đi, mang tới chỗ đĩa rồi đổ ra. */
   portable?: boolean;
+  /** Chạy bằng điện: mất điện là đứng máy. */
+  electric?: boolean;
 }
 
 export const WARES: Record<WareKind, WareDef> = {
@@ -108,7 +110,7 @@ export const WARES: Record<WareKind, WareDef> = {
   pot: { name: "nồi", verb: "nấu", cap: 3, cookTime: 8.5, burnTime: 10, drive: "auto", portable: true },
   claypot: { name: "nồi đất", verb: "kho", cap: 2, cookTime: 10, burnTime: 18, drive: "auto", portable: true },
   grill: { name: "vỉ nướng", verb: "nướng", cap: 2, cookTime: 7, burnTime: 6, drive: "auto", flip: 5 },
-  blender: { name: "máy xay", verb: "xay", cap: 2, cookTime: 4, burnTime: 0, drive: "press", workLabel: "Bật máy xay" },
+  blender: { name: "máy xay", verb: "xay", cap: 2, cookTime: 4, burnTime: 0, drive: "press", workLabel: "Bật máy xay", electric: true },
   phin: { name: "phin", verb: "pha phin", cap: 1, cookTime: 7.5, burnTime: 0, drive: "auto" },
   fryer: { name: "chảo dầu", verb: "chiên", cap: 2, cookTime: 5, burnTime: 5.5, drive: "auto", portable: true },
   steamer: { name: "xửng hấp", verb: "hấp", cap: 3, cookTime: 10, burnTime: 0, drive: "auto" },

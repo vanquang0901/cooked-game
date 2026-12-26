@@ -154,8 +154,13 @@
   background: linear-gradient(#fff2a8, #ffd447);
 }
 
+/*
+ * Hoạt ảnh lặp vô hạn chạy theo nấc, khoảng 30 nấc mỗi giây. Chạy mượt liên tục thì trình duyệt phải ghép lại
+ * cả trang ở đúng tần số màn hình (120, 170 Hz) chừng nào hoạt ảnh còn chạy, chỉ vì một chi tiết nhỏ xíu,
+ * và máy nóng lên. Các khung hình khóa bên dưới đi theo đường hình sin để chuyển động vẫn mềm.
+ */
 .urgent {
-  animation: wiggle 0.45s ease-in-out infinite;
+  animation: wiggle 0.45s steps(2, end) infinite;
 }
 
 .urgent .ticket {
@@ -173,9 +178,9 @@
   display: block;
   height: 100%;
   border-radius: 999px;
-  transition:
-    width 0.12s linear,
-    background-color 0.3s ease;
+  /* Không chuyển động chiều rộng: thanh tự nhích từng 1%, còn hiệu ứng chạy liên tục thì buộc trình duyệt
+     vẽ lại cả phiếu (mặt nạ răng cưa + bóng đổ) ở mọi lượt quét của màn hình. */
+  transition: background-color 0.3s ease;
 }
 
 /* ------------------------------------------------------------ hiệu ứng */
@@ -186,11 +191,11 @@
 }
 
 .pulse {
-  animation: pulse 0.7s ease-in-out infinite;
+  animation: pulse 0.7s steps(3, end) infinite;
 }
 
 .floaty {
-  animation: floaty 2.4s ease-in-out infinite;
+  animation: floaty 2.4s steps(9, end) infinite;
 }
 
 .splash {
@@ -300,6 +305,18 @@
   100% {
     transform: rotate(-2deg);
   }
+  12.5%,
+  87.5% {
+    transform: rotate(-1.41deg);
+  }
+  25%,
+  75% {
+    transform: rotate(0deg);
+  }
+  37.5%,
+  62.5% {
+    transform: rotate(1.41deg);
+  }
   50% {
     transform: rotate(2deg);
   }
@@ -322,6 +339,18 @@
   100% {
     transform: scale(1);
   }
+  12.5%,
+  87.5% {
+    transform: scale(1.012);
+  }
+  25%,
+  75% {
+    transform: scale(1.04);
+  }
+  37.5%,
+  62.5% {
+    transform: scale(1.068);
+  }
   50% {
     transform: scale(1.08);
   }
@@ -331,6 +360,18 @@
   0%,
   100% {
     transform: translateY(0) rotate(-1.5deg);
+  }
+  12.5%,
+  87.5% {
+    transform: translateY(-1.17px) rotate(-1.06deg);
+  }
+  25%,
+  75% {
+    transform: translateY(-4px) rotate(0deg);
+  }
+  37.5%,
+  62.5% {
+    transform: translateY(-6.83px) rotate(1.06deg);
   }
   50% {
     transform: translateY(-8px) rotate(1.5deg);

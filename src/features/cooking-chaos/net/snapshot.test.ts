@@ -59,7 +59,20 @@ function expectSame(host: Sim, guest: Sim) {
   expect(guest.plateCounts()).toEqual(host.plateCounts());
   expect(guest.mods).toEqual(host.mods);
   expect(guest.chaos?.id).toBe(host.chaos?.id);
-  if (host.chaos && guest.chaos) near(host.chaos.t, guest.chaos.t, 0.01, "chaos.t");
+  if (host.chaos && guest.chaos) {
+    near(host.chaos.t, guest.chaos.t, 0.01, "chaos.t");
+    expect(guest.chaos.at).toBe(host.chaos.at);
+    near(host.chaos.fix, guest.chaos.fix, 0.001, "chaos.fix");
+  }
+  expect(guest.spin.n).toBe(host.spin.n);
+  if (host.level.twist?.kind === "carousel") near(host.spin.t, guest.spin.t, 0.01, "spin.t");
+  expect(guest.zone === null).toBe(host.zone === null);
+  if (host.zone && guest.zone) {
+    const { t: ht, ...hz } = host.zone;
+    const { t: gt, ...gz } = guest.zone;
+    expect(gz).toEqual(hz);
+    near(ht, gt, 0.01, "zone.t");
+  }
 
   host.chefs.forEach((h, i) => {
     const g = guest.chefs[i];
@@ -175,6 +188,100 @@ function pair(over: Partial<LevelDef> = {}, level: LevelDef = BASE) {
   const crate = (ing: string) => host.stations.find((s) => s.kind === "crate" && s.ing === ing)!;
   return { host, guest, sync, tick, use, wait, waitFor, kind, crate, biggest: () => biggest };
 }
+
+describe("snapshot: bếp biến đổi và sự kiện mới", () => {
+  const RING: [number, number][] = [
+    [4, 0],
+    [5, 0],
+    [7, 0],
+    [8, 0],
+  ];
+
+  it("mâm xoay: khách thấy các trạm đổi chỗ đúng như chủ phòng, kể cả khi vào giữa chừng", () => {
+    const g = pair({ twist: { kind: "carousel", name: "Mâm", ring: RING, every: 3 } });
+    const rack = g.kind("rack");
+    expect([rack.c, rack.r]).toEqual([7, 0]);
+    g.use(g.crate("rau"), "grab");
+    g.use(g.kind("board", 0), "grab");
+    g.waitFor(() => g.host.spin.n === 2, 10);
+    g.sync();
+    expect([rack.c, rack.r]).toEqual([4, 0]);
+    const board = g.guest.stations[g.kind("board", 0).id];
+    expect([board.c, board.r]).toEqual([7, 0]);
+    expect(board.item).toMatchObject({ kind: "ing", ing: "rau" });
+    for (const s of g.guest.stations) expect(g.guest.tileAt(s.c, s.r)).toBe(s.id);
+
+    // Một máy khách mới toanh nhận snapshot đầu tiên khi mâm đã xoay hai nấc.
+    const late = new Sim({ level: g.host.level, skins: ["cat", "frog"], seed: 5 });
+    applySnapshot(late, wire(encodeSnapshot(g.host)));
+    expect(late.stations.map((s) => [s.c, s.r, s.face])).toEqual(g.host.stations.map((s) => [s.c, s.r, s.face]));
+    for (const s of late.stations) expect(late.tileAt(s.c, s.r)).toBe(s.id);
+  });
+
+  it("mảng sàn ngập: khách biết lúc báo trước, lúc ngập và lúc rút, nên dự đoán bước đi khớp với chủ phòng", () => {
+    const g = pair({ twist: { kind: "zone", effect: "flood", size: [11, 4], every: [2, 2], last: 3 } });
+    g.waitFor(() => g.host.zone?.on === false, 5);
+    g.sync();
+    expect(g.guest.zone).toMatchObject({ effect: "flood", on: false, c0: 0, r0: 0, c1: 10, r1: 3 });
+    expect(g.guest.groundAt(5.5, 1.5)).toBeNull();
+    g.waitFor(() => g.host.zone?.on === true, 5);
+    g.sync();
+    expect(g.guest.groundAt(5.5, 1.5)).toBe("wet");
+    // Cùng một input, hai máy đi cùng một quãng: khách lội chậm y như chủ phòng.
+    const input = { ...EMPTY_INPUT, mx: 1 };
+    const x0 = g.guest.chefs[0].x;
+    for (let i = 0; i < 20; i++) {
+      g.guest.moveChef(g.guest.chefs[0], input, DT);
+      g.host.step(DT, [input, EMPTY_INPUT]);
+    }
+    g.host.events.length = 0;
+    expect(g.guest.chefs[0].x - x0).toBeGreaterThan(0.2);
+    expect(g.guest.chefs[0].x).toBeCloseTo(g.host.chefs[0].x, 3);
+    g.waitFor(() => g.host.zone === null, 6);
+    g.sync();
+    expect(g.guest.zone).toBeNull();
+    expect(g.guest.groundAt(5.5, 1.5)).toBeNull();
+  });
+
+  it("vỡ ống nước và hết hàng: khách biết trạm nào dính, vũng nước rộng tới đâu, sửa được mấy phần", () => {
+    const g = pair();
+    g.host.startChaos("pipe");
+    g.wait(3);
+    g.sync();
+    expect(g.guest.chaos?.at).toBe(g.kind("sink").id);
+    expect(g.guest.leak!.r).toBeCloseTo(g.host.leak!.r, 1);
+    g.use(g.kind("sink"), "work");
+    g.wait(1);
+    g.sync();
+    expect(g.guest.chaos!.fix).toBeGreaterThan(0.3);
+    expect(g.guest.chefs[0].workOn).toBe(g.kind("sink").id);
+    g.waitFor(() => g.host.chaos === null, 5);
+    g.sync();
+    expect(g.guest.leak).toBeNull();
+    expect(g.guest.score).toBe(g.host.score);
+
+    g.host.startChaos("shortage");
+    g.sync();
+    const out = g.host.stations.find((s) => g.host.soldOut(s))!;
+    expect(g.guest.soldOut(g.guest.stations[out.id])).toBe(true);
+    g.host.startChaos("dizzy");
+    g.sync();
+    expect(g.guest.mods.dizzy).toBe(true);
+  });
+
+  it("snapshot hỏng về bếp biến đổi bị từ chối nguyên vẹn", () => {
+    const g = pair({ twist: { kind: "carousel", name: "Mâm", ring: RING, every: 3 } });
+    g.wait(1);
+    g.sync();
+    const before = encodeSnapshot(g.guest);
+    const good = wire(encodeSnapshot(g.host));
+    for (const tw of [[1.5, 2], [-1, 2], [Number.NaN, 1]]) {
+      expect(() => applySnapshot(g.guest, { ...good, tw, s: 4242 })).toThrow();
+      expect(encodeSnapshot(g.guest)).toEqual(before);
+    }
+    expect(() => applySnapshot(g.guest, { ...good, tw: undefined as unknown as number[] })).toThrow();
+  });
+});
 
 describe("snapshot: mã hóa rồi chép lại", () => {
   it("căn bếp lúc mới mở giống hệt nhau và snapshot rất gọn", () => {
@@ -394,7 +501,8 @@ describe("snapshot: mã hóa rồi chép lại", () => {
       { ...good, fl: [[[3, 9, 99, 0, 0], 1, 1]] },
       { ...good, or: [[1, 99, 5, 5, 0]] },
       { ...good, fl: [[[7, 1, 1], 1, 1]] },
-      { ...good, x: [42, 1, 1] },
+      { ...good, x: [42, 1, 1, -1, 0] },
+      { ...good, x: [0, 1, 1, 999, 0] },
     ];
     for (const snap of broken) {
       expect(() => applySnapshot(g.guest, { ...snap, s: 12345 })).toThrow();

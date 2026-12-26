@@ -97,6 +97,8 @@ export interface HudState {
   chaos: { id: ChaosId; frac: number } | null;
   /** Tăng mỗi lần có sự kiện hỗn loạn mới, để banner chạy lại hiệu ứng. */
   chaosSeq: number;
+  /** Tình trạng căn bếp biến đổi của màn: nhãn hiện ở góc, `warn` là sắp xảy ra hoặc đang diễn ra. */
+  twist: { label: string; warn: boolean; color: string } | null;
   countdown: number;
   goals: [number, number, number];
   result: Result | null;
@@ -118,6 +120,7 @@ const initial: HudState = {
   plates: { clean: 0, dirty: 0, washing: 0, total: 0 },
   chaos: null,
   chaosSeq: 0,
+  twist: null,
   countdown: -1,
   goals: [0, 0, 0],
   result: null,

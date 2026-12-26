@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { IngId, Station } from "../types";
 import { buildCleanPlate, buildIng } from "./food";
+import { fuse, fused } from "./fuse";
 import { PALETTE, at, ball, box, cyl, dome, group, hash, shadows, torus } from "./kit";
 import { counterBody, drawerFront, makeFire, stoveBody } from "./station-parts";
 import { buildLandWare, buildPrepStation } from "./stations-lands";
@@ -55,6 +56,14 @@ export interface StationView {
   bell: THREE.Object3D | null;
   contentsKey: string;
   look: WareLook | null;
+  /** Tâm trạm đang hiển thị và độ nhấc khỏi sàn: chỉ khác vị trí thật khi trạm trên mâm xoay đang nhảy chỗ. */
+  x: number;
+  z: number;
+  lift: number;
+  /** Trạm nằm trên mâm xoay: phần `fixed` không gộp vào lưới tĩnh để còn dời chỗ được. */
+  move: { c: number; r: number; fromX: number; fromZ: number; fromRot: number; t: number } | null;
+  /** Các mũi tên chạy trên mặt băng chuyền. */
+  arrows: THREE.Object3D[];
   /** Bộ phận chuyển động khi làm việc: tay quay cối xay, chày, lưỡi máy xay, quạt nan. */
   spin: THREE.Object3D | null;
   /** Bộ phận rung khi máy chạy. */
@@ -181,12 +190,45 @@ export function buildStation(s: Station): StationView {
     itemX: s.c + 0.5,
     itemZ: s.r + 0.5,
     kick: 0,
+    x: s.c + 0.5,
+    z: s.r + 0.5,
+    lift: 0,
+    move: null,
+    arrows: [],
   };
 
   switch (s.kind) {
     case "counter":
       fixed.add(counterBody(), drawerFront());
       break;
+
+    case "belt": {
+      // Băng chuyền chạy theo trục +z của chính nó: thân thép, mặt cao su sẫm, hai thanh chắn và con lăn hai đầu.
+      fixed.add(
+        at(box(0.94, 0.1, 0.94, PALETTE.iron, 0.01), 0, 0.05, 0),
+        at(box(1, 0.73, 1, 0x65707d, 0.035), 0, 0.465, 0),
+        at(box(0.84, 0.07, 1.0, 0x2c3037, 0.012), 0, 0.875, 0),
+        at(box(0.1, 0.14, 1.0, PALETTE.steel, 0.02), -0.46, 0.89, 0),
+        at(box(0.1, 0.14, 1.0, PALETTE.steel, 0.02), 0.46, 0.89, 0),
+        at(box(0.102, 0.03, 1.002, 0xffc93c, 0.008), -0.46, 0.965, 0),
+        at(box(0.102, 0.03, 1.002, 0xffc93c, 0.008), 0.46, 0.965, 0),
+        at(box(0.3, 0.2, 0.03, 0x2a2d33, 0.02), 0, 0.42, 0.495),
+        at(cyl(0.05, 0.05, 0.05, 0x5bd16a, 12), -0.3, 0.68, 0.5, Math.PI / 2),
+      );
+      for (let i = 0; i < 3; i++) {
+        const arrow = group(
+          at(box(0.26, 0.012, 0.07, 0xffd447, 0.004), -0.085, 0, -0.06, 0, -0.75, 0),
+          at(box(0.26, 0.012, 0.07, 0xffd447, 0.004), 0.085, 0, -0.06, 0, 0.75, 0),
+        );
+        fuse(arrow);
+        arrow.position.y = 0.914;
+        arrow.userData.phase = i / 3;
+        live.add(arrow);
+        view.arrows.push(arrow);
+      }
+      view.top = 0.915;
+      break;
+    }
 
     case "board":
       fixed.add(
@@ -226,7 +268,7 @@ export function buildStation(s: Station): StationView {
         hideDone: false,
       };
       // Chảo và nồi nhấc được khỏi bếp nên nằm ở phần `live`, không gộp vào lưới tĩnh.
-      view.vessel = shadows(buildVessel(s.ware!)!);
+      view.vessel = fused(`vessel:${s.ware}`, () => shadows(buildVessel(s.ware!)!));
       live.add(view.vessel);
       if (s.ware === "pan") {
         view.look = look;
@@ -271,6 +313,7 @@ export function buildStation(s: Station): StationView {
       for (let i = 0; i < 3; i++) {
         const p = group(cyl(0.2, 0.13, 0.035, PALETTE.plate, 20), at(ball(0.05, 0x9a6b3c, 1.3, 0.2, 1, 8), 0.03, 0.02, 0.02));
         at(p, -0.16 + i * 0.16, 0.83 + i * 0.015, 0.02 + (i % 2) * 0.06, 0.5, i, 0.25);
+        fuse(p);
         p.visible = false;
         live.add(p);
         view.sinkPlates.push(p);
@@ -295,7 +338,7 @@ export function buildStation(s: Station): StationView {
         fixed.add(at(cyl(0.022, 0.022, 0.3, PALETTE.woodDark, 6), x, 1.05, z), at(ball(0.035, PALETTE.woodLight, 1, 1, 1, 8), x, 1.21, z));
       }
       for (let i = 0; i < 6; i++) {
-        const p = at(buildCleanPlate(), 0, 0.93 + i * 0.045, 0);
+        const p = at(fused("rack-plate", buildCleanPlate), 0, 0.93 + i * 0.045, 0);
         live.add(p);
         view.rackPlates.push(p);
       }
@@ -347,13 +390,25 @@ export function buildStation(s: Station): StationView {
       break;
   }
 
-  const rot = FACE_ROT[s.face];
-  for (const g of [fixed, live]) {
-    g.position.set(s.c + 0.5, 0, s.r + 0.5);
+  seatStation(view, s.c + 0.5, s.r + 0.5, stationRot(s));
+  return view;
+}
+
+/** Góc quay của model một trạm: quay mặt ra lối đi, riêng băng chuyền thì quay theo hướng chạy. */
+export function stationRot(s: Station) {
+  return FACE_ROT[s.kind === "belt" ? s.dir : s.face] ?? 0;
+}
+
+/** Đặt model một trạm vào chỗ (x, z), nhấc lên `lift`, quay góc `rot`, và tính lại chỗ để đồ trên mặt trạm. */
+export function seatStation(view: StationView, x: number, z: number, rot: number, lift = 0) {
+  for (const g of [view.fixed, view.live]) {
+    g.position.set(x, lift, z);
     g.rotation.y = rot;
   }
   const [ix, iz] = view.itemAt;
-  view.itemX = s.c + 0.5 + ix * Math.cos(rot) + iz * Math.sin(rot);
-  view.itemZ = s.r + 0.5 - ix * Math.sin(rot) + iz * Math.cos(rot);
-  return view;
+  view.x = x;
+  view.z = z;
+  view.lift = lift;
+  view.itemX = x + ix * Math.cos(rot) + iz * Math.sin(rot);
+  view.itemZ = z - ix * Math.sin(rot) + iz * Math.cos(rot);
 }

@@ -1,18 +1,50 @@
 "use client";
 
+import { memo } from "react";
 import { CHAOS_INFO } from "../data/levels";
 import { RECIPES } from "../data/recipes";
-import { useHud, type HudOrder } from "../store";
+import { useHud, type HudState } from "../store";
+import type { RecipeId } from "../types";
 import { Art, Clock, Coin, PauseIcon, SoundButton, Star, fmtTime, useGame } from "./bits";
 import s from "./chaos.module.css";
 
+/** Một phiếu trên HUD. `pct` là thời gian còn lại, đã làm tròn lên từng phần trăm. */
+interface Ticket {
+  id: number;
+  recipe: RecipeId;
+  pct: number;
+  vip: boolean;
+}
+
+const toPct = (frac: number) => Math.ceil(Math.max(0, Math.min(1, frac)) * 100);
+
+let shown: Ticket[] = [];
+
+/**
+ * Danh sách phiếu để vẽ. Kho HUD được ghi 10 lần mỗi giây nhưng thanh thời gian chỉ rộng chừng 100 px,
+ * nên ta làm tròn theo phần trăm và trả lại đúng mảng, đúng phần tử cũ khi trên màn hình không có gì đổi.
+ * Nhờ vậy React chỉ vẽ lại một phiếu khi thanh của nó thật sự nhích, thay vì vẽ lại mọi phiếu liên tục.
+ */
+function ticketsOf(h: HudState): Ticket[] {
+  let same = h.orders.length === shown.length;
+  const next = h.orders.map((o, i) => {
+    const pct = toPct(o.frac);
+    const old = shown[i];
+    if (old && old.id === o.id && old.pct === pct) return old;
+    same = false;
+    return { id: o.id, recipe: o.recipe, pct, vip: o.vip };
+  });
+  if (!same) shown = next;
+  return shown;
+}
+
 /** Một phiếu gọi món: hình món, tên, nguyên liệu cần có và thanh thời gian. */
-export function OrderTicket({ order }: { order: HudOrder }) {
+export const OrderTicket = memo(function OrderTicket({ order }: { order: Ticket }) {
   const recipe = RECIPES[order.recipe];
-  const urgent = order.frac < 0.25;
-  const color = order.frac > 0.5 ? "#5bb85d" : order.frac > 0.25 ? "#ff9f43" : "#ee5a3a";
+  const urgent = order.pct < 25;
+  const color = order.pct > 50 ? "#5bb85d" : order.pct > 25 ? "#ff9f43" : "#ee5a3a";
   return (
-    <li className={`${s.ticketWrap} ${urgent ? s.urgent : ""}`} aria-label={`${recipe.name}, còn ${Math.round(order.frac * 100)}% thời gian`}>
+    <li className={`${s.ticketWrap} ${urgent ? s.urgent : ""}`} aria-label={`${recipe.name}, còn ${order.pct}% thời gian`}>
       <div className={`${s.ticket} ${order.vip ? s.ticketVip : ""}`} style={{ width: "var(--tw)" }}>
         <div className="relative flex justify-center">
           <Art name={`dish:${order.recipe}`} size="calc(var(--tw) * 0.62)" />
@@ -29,15 +61,15 @@ export function OrderTicket({ order }: { order: HudOrder }) {
           ))}
         </div>
         <div className={`${s.timebar} mt-1`}>
-          <i style={{ width: `${order.frac * 100}%`, backgroundColor: color }} />
+          <i style={{ width: `${order.pct}%`, backgroundColor: color }} />
         </div>
       </div>
     </li>
   );
-}
+});
 
 export function OrderQueue() {
-  const orders = useHud((h) => h.orders);
+  const orders = useHud(ticketsOf);
   return (
     <ul
       className="absolute left-3 top-3 m-0 flex list-none gap-2 p-0"
@@ -128,11 +160,32 @@ const VIGNETTE: Partial<Record<string, string>> = {
   slippery: "inset 0 0 140px 30px rgba(110,193,228,0.5)",
   bigfire: "inset 0 0 150px 34px rgba(238,90,58,0.5)",
   thief: "inset 0 0 120px 20px rgba(142,124,195,0.35)",
+  dizzy: "inset 0 0 170px 44px rgba(176,124,216,0.55)",
+  pipe: "inset 0 0 130px 24px rgba(61,155,224,0.4)",
 };
+
+/** Căn bếp biến đổi: mâm còn mấy giây nữa thì xoay, sàn đang ngập hay đóng băng. */
+export function TwistChip() {
+  const label = useHud((h) => h.twist?.label ?? null);
+  const warn = useHud((h) => h.twist?.warn ?? false);
+  const color = useHud((h) => h.twist?.color ?? "#ee5a3a");
+  if (!label) return null;
+  return (
+    <div
+      className={`${s.pill} ${warn ? s.pulse : ""} absolute bottom-[78px] left-3 gap-2 px-3 py-1.5 text-[14px] ${warn ? "text-white" : ""}`}
+      style={warn ? { background: color } : undefined}
+      role="status"
+    >
+      <i className="block h-2.5 w-2.5 rounded-full" style={{ background: warn ? "#fffaf0" : color }} />
+      <span className="whitespace-nowrap tabular-nums">{label}</span>
+    </div>
+  );
+}
 
 export function ChaosBanner() {
   const id = useHud((h) => h.chaos?.id ?? null);
-  const frac = useHud((h) => h.chaos?.frac ?? 0);
+  // Làm tròn theo từng 2% (thanh chỉ rộng chừng 100 px) để banner không phải vẽ lại 10 lần mỗi giây.
+  const left = useHud((h) => (h.chaos ? Math.ceil(Math.max(0, Math.min(1, h.chaos.frac)) * 50) * 2 : 0));
   const seq = useHud((h) => h.chaosSeq);
   if (!id) return null;
   const info = CHAOS_INFO[id];
@@ -146,7 +199,7 @@ export function ChaosBanner() {
       >
         <span className="whitespace-nowrap">{info.name}</span>
         <span className="h-1.5 overflow-hidden rounded-full bg-white/35">
-          <i className="block h-full rounded-full bg-white" style={{ width: `${frac * 100}%`, transition: "width 0.12s linear" }} />
+          <i className="block h-full rounded-full bg-white" style={{ width: `${left}%` }} />
         </span>
       </div>
       <div key={seq} className={`${s.splash} pointer-events-none absolute inset-x-0 top-[26%] flex flex-col items-center px-4 text-center`}>
@@ -221,6 +274,7 @@ export function GameHUD() {
       <ScoreDisplay />
       <PlateCounter />
       <ChaosBanner />
+      <TwistChip />
       <NetStatus />
       <HudButtons />
     </div>

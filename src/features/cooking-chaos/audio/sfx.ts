@@ -32,7 +32,12 @@ export type SfxName =
   | "flipWait"
   | "flip"
   | "blend"
-  | "fan";
+  | "fan"
+  | "warn"
+  | "spin"
+  | "splash"
+  | "freeze"
+  | "fixed";
 
 const PENTA = [0, 2, 4, 7, 9];
 const BASS = [0, 9, 5, 7];
@@ -253,6 +258,26 @@ export class Sfx {
         break;
       case "fan":
         this.hiss(0.14, { freq: 700, to: 1600, q: 0.7, vol: 0.1 });
+        break;
+      case "warn":
+        // Ba tiếng gõ mõ dồn dập: bếp sắp đổi khác.
+        for (let i = 0; i < 3; i++) this.tone(620, 0.07, { type: "square", vol: 0.12, at: i * 0.16 });
+        break;
+      case "spin":
+        this.hiss(0.3, { freq: 400, to: 2400, q: 0.9, vol: 0.2 });
+        this.tone(110, 0.16, { to: 70, type: "sine", vol: 0.35, at: 0.42 });
+        break;
+      case "splash":
+        this.hiss(0.6, { freq: 900, to: 300, q: 0.5, vol: 0.26, type: "lowpass" });
+        this.hiss(0.25, { freq: 3200, q: 0.8, vol: 0.12, at: 0.05 });
+        break;
+      case "freeze":
+        [1760, 2093, 2637, 3136].forEach((f, i) => this.tone(f, 0.22, { type: "sine", vol: 0.1, at: i * 0.06 }));
+        break;
+      case "fixed":
+        this.tone(900, 0.05, { type: "square", vol: 0.14 });
+        this.tone(660, 0.1, { vol: 0.2, at: 0.08 });
+        this.tone(990, 0.22, { vol: 0.2, at: 0.18 });
         break;
     }
   }

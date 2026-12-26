@@ -1,7 +1,7 @@
 import { Sfx } from "../audio/sfx";
 import { landLevels, nextInLand } from "../data/lands";
-import { CHAOS_INFO, LEVELS } from "../data/levels";
-import { WARES } from "../data/ingredients";
+import { CHAOS_INFO, LEVELS, ZONE_INFO } from "../data/levels";
+import { INGS, WARES } from "../data/ingredients";
 import { GuestView } from "../net/guest";
 import { InputSender, RemoteInput, SNAP_HZ, makeRoomCode, normalizeRoomCode, type RoomState, type SnapMsg } from "../net/protocol";
 import { Room, type CloseReason, type Role } from "../net/room";
@@ -13,10 +13,11 @@ import { bakeIcons } from "../render/icons";
 import { ui } from "../render/kit";
 import { Stage } from "../render/stage";
 import { Sim } from "../sim/world";
-import { NET_OFF, hud, recordKey, type Mode, type NetHud, type Result } from "../store";
+import { NET_OFF, hud, recordKey, type Mode, type NetHud, type Result, type Screen } from "../store";
 import type { ChefInput, LandId, SimEvent } from "../types";
 import { Input, keyLabels } from "./input";
 import { Overlay } from "./overlay";
+import { frameGap, frozen, targetFps } from "./pacing";
 
 const STEP = 1 / 60;
 const COUNTDOWN = 3.4;
@@ -48,6 +49,10 @@ export class Game {
   private save: SaveData;
   private raf = 0;
   private last = 0;
+  /** Màn hình của khung hình vừa vẽ, để biết lúc nào vừa chuyển màn. */
+  private paced: Screen = "boot";
+  /** Theo dõi tỉ lệ điểm ảnh của màn hình: nó đổi khi kéo cửa sổ sang màn khác hoặc phóng to trang. */
+  private dprQuery: MediaQueryList | null = null;
   private acc = 0;
   private hudT = 0;
   private alarmT = 0;
@@ -102,7 +107,7 @@ export class Game {
 
     this.observer = new ResizeObserver(() => this.resize());
     this.observer.observe(host);
-    this.resize();
+    this.watchDpr();
 
     hud.set({
       icons: icons.url,
@@ -259,7 +264,7 @@ export class Game {
     const room = s.mode === "online" ? this.joined : null;
     this.view = room?.role === "guest" ? new GuestView(this.sim, room.seat) : null;
     this.sfx.tempo = 112;
-    hud.set({ result: null, goals: this.sim.starThresholds(), chaos: null });
+    hud.set({ result: null, goals: this.sim.starThresholds(), chaos: null, twist: null });
     this.setNet({ peerLost: false });
     if (countdown) {
       this.countdown = COUNTDOWN;
@@ -358,7 +363,7 @@ export class Game {
   private toMap() {
     this.clearTimers();
     this.sfx.stopMusic();
-    hud.set({ screen: "map", result: null, chaos: null });
+    hud.set({ screen: "map", result: null, chaos: null, twist: null });
     this.setNet({ peerLost: false });
     this.attract(hud.get().levelIndex);
   }
@@ -603,7 +608,7 @@ export class Game {
       this.clearTimers();
       this.sfx.stopMusic();
     }
-    hud.set({ levelIndex: level, screen, result: null, chaos: null });
+    hud.set({ levelIndex: level, screen, result: null, chaos: null, twist: null });
     if (moved || inGame) this.attract(level);
   }
 
@@ -686,15 +691,30 @@ export class Game {
     this.stage.resize(r.width, r.height);
   }
 
+  /** Tính lại cỡ khung vẽ mỗi khi tỉ lệ điểm ảnh đổi, rồi chờ lần đổi kế tiếp. */
+  private watchDpr = () => {
+    this.dprQuery?.removeEventListener("change", this.watchDpr);
+    this.dprQuery = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    this.dprQuery.addEventListener("change", this.watchDpr);
+    this.resize();
+  };
+
   // --------------------------------------------------------------- vòng lặp
 
   private loop = (now: number) => {
     if (this.disposed) return;
     this.raf = requestAnimationFrame(this.loop);
-    const dt = Math.min(0.1, Math.max(0, (now - this.last) / 1000));
-    this.last = now;
     const screen = hud.get().screen;
+    const gap = now - this.last;
+    // Màn hình tần số cao gọi vòng lặp dày hơn mức game cần: bỏ qua lượt thừa cho máy đỡ nóng.
+    if (screen === this.paced && gap < frameGap(targetFps(screen))) return;
+    let dt = Math.min(0.1, Math.max(0, gap / 1000));
+    // Vừa chuyển màn thì vẽ ngay, và không để quãng nghỉ dài của màn vẽ thưa dồn vào màn mới.
+    if (screen !== this.paced) dt = Math.min(dt, STEP);
+    this.paced = screen;
+    this.last = now;
     const sim = this.sim;
+    const still = frozen(screen);
 
     if (screen === "countdown") {
       const before = Math.ceil(this.countdown - 0.4);
@@ -722,9 +742,9 @@ export class Game {
     }
 
     const idle = screen === "menu" || screen === "lands" || screen === "map" || screen === "intro";
-    this.stage.frame(dt, sim, { idle });
+    this.stage.frame(still ? 0 : dt, sim, { idle });
     this.updatePrompts(sim, screen === "playing");
-    this.overlay.update(dt, (x, y, z) => this.stage.project(x, y, z));
+    this.overlay.update(still ? 0 : dt, (x, y, z) => this.stage.project(x, y, z));
 
     this.hudT -= dt;
     if (this.hudT <= 0 && sim && (screen === "playing" || screen === "countdown")) {
@@ -803,7 +823,22 @@ export class Game {
       orders: sim.orders.map((o) => ({ id: o.id, recipe: o.recipe, frac: Math.max(0, o.t / o.total), vip: o.vip })),
       plates: sim.plateCounts(),
       chaos: sim.chaos ? { id: sim.chaos.id, frac: Math.max(0, sim.chaos.t / sim.chaos.total) } : null,
+      twist: this.twistHud(sim),
     });
+  }
+
+  /** Dòng nhắc ở góc màn hình về căn bếp biến đổi: mâm còn mấy giây thì xoay, sàn đang ngập hay đóng băng. */
+  private twistHud(sim: Sim): { label: string; warn: boolean; color: string } | null {
+    const tw = sim.level.twist;
+    if (!tw || sim.over) return null;
+    if (tw.kind === "carousel") {
+      const left = Math.max(0, Math.ceil(sim.spin.t));
+      return { label: `${tw.name}: ${left} giây nữa`, warn: sim.spin.t <= 2.5, color: "#ee5a3a" };
+    }
+    const zn = sim.zone;
+    if (!zn) return null;
+    const info = ZONE_INFO[zn.effect];
+    return { label: zn.on ? info.on : info.warn, warn: true, color: info.color };
   }
 
   private updatePrompts(sim: Sim | null, active: boolean) {
@@ -939,11 +974,53 @@ export class Game {
         case "dash":
           this.sfx.play("dash");
           break;
-        case "chaosStart":
+        case "chaosStart": {
           this.sfx.play(e.id === "thief" ? "thief" : "chaos");
+          if (e.id === "pipe") this.sfx.play("splash");
           hud.set({ chaosSeq: hud.get().chaosSeq + 1 });
+          // Sự kiện gắn với một trạm: chỉ thẳng vào trạm đó cho người chơi biết chạy đi đâu.
+          const spot = sim.chaos && sim.chaos.at >= 0 ? sim.stations[sim.chaos.at] : null;
+          if (spot && e.id === "shortage" && spot.ing) this.overlay.float(`Hết ${INGS[spot.ing].name}!`, spot.c + 0.5, 2.3, spot.r + 0.5, "bad", 24);
+          if (spot && e.id === "pipe") this.overlay.float("Sửa ống nước ở đây!", spot.c + 0.5, 2.5, spot.r + 0.5, "info", 24);
           refresh = true;
           break;
+        }
+        case "spinWarn": {
+          this.sfx.play("warn");
+          const tw = sim.level.twist;
+          if (tw?.kind === "carousel") {
+            const cx = tw.ring.reduce((a, p) => a + p[0] + 0.5, 0) / tw.ring.length;
+            const cz = tw.ring.reduce((a, p) => a + p[1] + 0.5, 0) / tw.ring.length;
+            this.overlay.float("Sắp xoay!", cx, 2.4, cz, "info", 26);
+          }
+          refresh = true;
+          break;
+        }
+        case "spin":
+          this.sfx.play("spin");
+          refresh = true;
+          break;
+        case "zoneWarn": {
+          this.sfx.play("warn");
+          const zn = sim.zone;
+          if (zn) this.overlay.float(ZONE_INFO[e.effect].warn, (zn.c0 + zn.c1 + 1) / 2, 1.4, (zn.r0 + zn.r1 + 1) / 2, "bad", 26);
+          refresh = true;
+          break;
+        }
+        case "zoneOn":
+          this.sfx.play(e.effect === "ice" ? "freeze" : "splash");
+          refresh = true;
+          break;
+        case "zoneOff":
+          refresh = true;
+          break;
+        case "pipeFixed": {
+          this.sfx.play("fixed");
+          const s = sim.stations[e.station];
+          this.overlay.float(`Sửa xong! +${e.bonus}k`, s.c + 0.5, 2.3, s.r + 0.5, "gold", 24);
+          refresh = true;
+          break;
+        }
         case "chaosEnd":
           refresh = true;
           break;
@@ -1002,7 +1079,7 @@ export class Game {
       hasNext: nextInLand(s.levelIndex) >= 0 && starsOf(progress, level.id) > 0,
       landDone: nextInLand(s.levelIndex) < 0 && starsOf(progress, level.id) > 0,
     };
-    hud.set({ screen: "results", result, progress, chaos: null });
+    hud.set({ screen: "results", result, progress, chaos: null, twist: null });
     this.persist();
     this.hostRoom?.setState({ phase: "results", pausedBy: -1 });
     for (let i = 0; i < stars; i++) {
@@ -1019,6 +1096,7 @@ export class Game {
     cancelAnimationFrame(this.raf);
     this.clearTimers();
     this.observer.disconnect();
+    this.dprQuery?.removeEventListener("change", this.watchDpr);
     this.input.detach();
     document.removeEventListener("visibilitychange", this.onVisibility);
     window.removeEventListener("pagehide", this.onPageHide);

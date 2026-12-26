@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { PrepKind, WareKind } from "../types";
+import { fused } from "./fuse";
 import { PALETTE, at, ball, box, cone, cyl, group, hash, mat, shadows, torus } from "./kit";
 import { clayStoveBody, counterBody, drawerFront, makeFire, stoveBody } from "./station-parts";
 import type { StationView, WareLook } from "./stations";
@@ -57,7 +58,7 @@ function grate(w: number, d: number, y: number, bars: number) {
 export function buildLandWare(ware: WareKind, fixed: THREE.Group, live: THREE.Group, view: StationView): boolean {
   switch (ware) {
     case "claypot": {
-      view.vessel = shadows(buildVessel("claypot")!);
+      view.vessel = fused("vessel:claypot", () => shadows(buildVessel("claypot")!));
       live.add(view.vessel);
       fixed.add(
         clayStoveBody(),
@@ -174,7 +175,7 @@ export function buildLandWare(ware: WareKind, fixed: THREE.Group, live: THREE.Gr
     }
 
     case "fryer": {
-      view.vessel = shadows(buildVessel("fryer")!);
+      view.vessel = fused("vessel:fryer", () => shadows(buildVessel("fryer")!));
       live.add(view.vessel);
       fixed.add(
         stoveBody(),

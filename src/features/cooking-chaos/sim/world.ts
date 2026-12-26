@@ -1,4 +1,4 @@
-import { CHAOS_INFO, CRATE_CHARS, STATION_CHARS } from "../data/levels";
+import { BELT_CHARS, CHAOS_INFO, CRATE_CHARS, STATION_CHARS } from "../data/levels";
 import { INGS, PREPS, WARES, canPrep, isPrepKind, wareAccepts } from "../data/ingredients";
 import { RECIPES, canPlate, matchRecipe } from "../data/recipes";
 import type {
@@ -21,8 +21,10 @@ import type {
   Station,
   TargetRef,
   Thief,
+  Twist,
   WareItem,
   WareKind,
+  Zone,
 } from "../types";
 
 const THROW_LABEL = "Ném";
@@ -43,6 +45,28 @@ const WASH_TIME = 1.9;
 const PLATE_RETURN_DELAY = 6.5;
 const EXPIRE_PENALTY = 6;
 const THIEF_BONUS = 5;
+/** Băng chuyền đẩy món đồ đi một ô sau ngần này giây. */
+const BELT_STEP = 1.5;
+/** Mâm xoay và mảng sàn ngập/đóng băng đều báo trước ngần này giây. */
+const SPIN_WARN = 2.5;
+const ZONE_WARN = 2.5;
+/** Lội nước: đi và lướt đều chậm lại. */
+const WET_SPEED = 0.55;
+const WET_DASH = 0.6;
+/** Vũng nước quanh ống vỡ: bán kính lúc đầu, tốc độ loang (ô/giây) và bán kính tối đa. */
+const LEAK_START = 0.9;
+const LEAK_GROW = 0.14;
+const LEAK_MAX = 2.7;
+/** Số giây đứng sửa ống nước, và tiền thưởng cho người sửa. */
+const FIX_TIME = 2.2;
+const PIPE_BONUS = 4;
+/** Ô kề theo hướng 0 = nam, 1 = đông, 2 = bắc, 3 = tây. */
+const DIRS: [number, number][] = [
+  [0, 1],
+  [1, 0],
+  [0, -1],
+  [-1, 0],
+];
 
 interface Action {
   label: string;
@@ -104,6 +128,10 @@ export class Sim {
   combo = 0;
   chaos: ChaosState | null = null;
   chaosNext: number;
+  /** Mâm xoay: số lần đã đổi chỗ và số giây tới lần kế. */
+  spin = { n: 0, t: Infinity };
+  /** Mảng sàn đang ngập hoặc đóng băng (kể cả lúc mới báo trước). */
+  zone: Zone | null = null;
   thief: Thief = { state: "none", x: 0, z: 0, dir: 0, path: [], loot: null, target: -1, t: 0, scared: false };
   events: SimEvent[] = [];
   stats: SimStats = { served: 0, failed: 0, tips: 0, bestCombo: 0, thiefScared: 0, thrown: 0 };
@@ -117,6 +145,11 @@ export class Sim {
   private thiefEntry = { c: 0, r: 0 };
   private thiefRetargeted = false;
   private promptTick = 0;
+  private belts: Station[] = [];
+  private beltT = 0;
+  /** Các trạm nằm trên mâm xoay, theo thứ tự ô lúc đầu màn. */
+  private ringIds: number[] = [];
+  private zoneNext = Infinity;
 
   constructor(opts: SimOptions) {
     this.level = opts.level;
@@ -139,7 +172,8 @@ export class Sim {
           continue;
         }
         const crate = CRATE_CHARS[ch];
-        const def = crate ? { kind: "crate" as const, ware: undefined } : STATION_CHARS[ch];
+        const belt = BELT_CHARS[ch];
+        const def = crate ? { kind: "crate" as const, ware: undefined } : belt !== undefined ? { kind: "belt" as const, ware: undefined } : STATION_CHARS[ch];
         if (!def) throw new Error(`Ký tự bản đồ không hợp lệ: "${ch}"`);
         const s: Station = {
           id: this.stations.length,
@@ -147,6 +181,7 @@ export class Sim {
           c,
           r,
           face: 0,
+          dir: belt ?? -1,
           item: null,
           ing: crate ?? null,
           ware: def.ware ?? null,
@@ -163,21 +198,19 @@ export class Sim {
       }
     }
 
-    // Mặt trước của trạm quay về ô sàn kề bên: ưu tiên nam, đông, tây, bắc.
-    const dirs = [
-      [0, 1, 0],
-      [1, 0, 1],
-      [-1, 0, 3],
-      [0, -1, 2],
-    ];
-    for (const s of this.stations) {
-      for (const [dc, dr, face] of dirs) {
-        if (this.isFloor(s.c + dc, s.r + dr)) {
-          s.face = face;
-          break;
-        }
-      }
+    for (const s of this.stations) s.face = this.faceAt(s.c, s.r);
+    this.belts = this.stations.filter((s) => s.kind === "belt");
+
+    const twist = opts.level.twist;
+    if (twist?.kind === "carousel") {
+      this.ringIds = twist.ring.map(([c, r]) => {
+        const id = this.tileAt(c, r);
+        if (id < 0) throw new Error(`Mâm xoay: ô (${c}, ${r}) không có trạm nào`);
+        return id;
+      });
+      this.spin.t = twist.every;
     }
+    if (twist?.kind === "zone") this.zoneNext = twist.every[0];
 
     const racks = this.stations.filter((s) => s.kind === "rack");
     if (racks.length) racks[0].clean = opts.level.plates;
@@ -220,6 +253,15 @@ export class Sim {
     return this.isFloor(Math.floor(x), Math.floor(z));
   }
 
+  /** Mặt trước của một trạm đặt ở ô (c, r) quay về ô sàn kề bên: ưu tiên nam, đông, tây, bắc. */
+  private faceAt(c: number, r: number) {
+    for (const face of [0, 1, 3, 2]) {
+      const [dc, dr] = DIRS[face];
+      if (this.isFloor(c + dc, r + dr)) return face;
+    }
+    return 0;
+  }
+
   private rand(min: number, max: number) {
     return min + (max - min) * this.rng();
   }
@@ -244,7 +286,34 @@ export class Sim {
       cookMul: id === "bigfire" ? 2.2 : 1,
       slippery: id === "slippery",
       blackout: id === "blackout",
+      dizzy: id === "dizzy",
     };
+  }
+
+  /** Vũng nước quanh bồn rửa đang vỡ ống: tâm và bán kính, loang dần theo thời gian. */
+  get leak() {
+    const ch = this.chaos;
+    if (ch?.id !== "pipe" || ch.at < 0) return null;
+    const s = this.stations[ch.at];
+    return { x: s.c + 0.5, z: s.r + 0.5, r: Math.min(LEAK_MAX, LEAK_START + (ch.total - ch.t) * LEAK_GROW) };
+  }
+
+  /** Mặt sàn dưới chân: "wet" là đang lội nước (đi chậm), "ice" là băng (trượt dài), "slick" là sàn ướt mưa (trượt nhẹ), null là sàn thường. */
+  groundAt(x: number, z: number): "wet" | "ice" | "slick" | null {
+    const zn = this.zone;
+    if (zn?.on) {
+      const c = Math.floor(x);
+      const r = Math.floor(z);
+      if (c >= zn.c0 && c <= zn.c1 && r >= zn.r0 && r <= zn.r1) return zn.effect === "flood" ? "wet" : zn.effect;
+    }
+    const leak = this.leak;
+    if (leak && Math.hypot(x - leak.x, z - leak.z) <= leak.r) return "wet";
+    return null;
+  }
+
+  /** Thùng nguyên liệu này có đang hết hàng không. */
+  soldOut(s: Station) {
+    return this.chaos?.id === "shortage" && this.chaos.at === s.id;
   }
 
   /** Số sao đạt được với điểm hiện tại. Chơi đôi cần nhiều điểm hơn. */
@@ -288,6 +357,8 @@ export class Sim {
     if (after !== before && after <= 10 && after > 0) this.emit({ type: "tick", left: after });
 
     this.stepChaos(dt);
+    this.stepTwist(dt);
+    this.stepBelts(dt);
     this.stepOrders(dt);
     this.stepReturns(dt);
     for (const chef of this.chefs) this.stepChef(chef, inputs[chef.id], dt);
@@ -328,6 +399,12 @@ export class Sim {
   moveChef(chef: Chef, input: ChefInput | undefined, dt: number) {
     let mx = input?.mx ?? 0;
     let mz = input?.mz ?? 0;
+    // Chóng mặt: muốn đi đằng này thì chân lại bước đằng kia.
+    if (this.mods.dizzy) {
+      mx = -mx;
+      mz = -mz;
+    }
+    const ground = this.groundAt(chef.x, chef.z);
     const len = Math.hypot(mx, mz);
     if (len > 1) {
       mx /= len;
@@ -346,14 +423,16 @@ export class Sim {
 
     if (chef.dashT > 0) {
       chef.dashT -= dt;
-      chef.vx = Math.sin(chef.dir) * DASH_SPEED;
-      chef.vz = Math.cos(chef.dir) * DASH_SPEED;
+      const dash = DASH_SPEED * (ground === "wet" ? WET_DASH : 1);
+      chef.vx = Math.sin(chef.dir) * dash;
+      chef.vz = Math.cos(chef.dir) * dash;
     } else {
-      // Sàn trơn: vận tốc đổi hướng chậm, nhân vật trượt đi một đoạn.
-      const response = this.mods.slippery ? 2.0 : 16;
+      // Sàn trơn hoặc băng: vận tốc đổi hướng chậm, nhân vật trượt đi một đoạn.
+      const response = this.mods.slippery || ground === "ice" ? 2.0 : ground === "slick" ? 3.4 : 16;
+      const speed = CHEF_SPEED * (ground === "wet" ? WET_SPEED : 1);
       const a = 1 - Math.exp(-response * dt);
-      chef.vx += (mx * CHEF_SPEED - chef.vx) * a;
-      chef.vz += (mz * CHEF_SPEED - chef.vz) * a;
+      chef.vx += (mx * speed - chef.vx) * a;
+      chef.vz += (mz * speed - chef.vz) * a;
       if (moving) chef.dir = lerpAngle(chef.dir, Math.atan2(mx, mz), 1 - Math.exp(-18 * dt));
     }
 
@@ -380,7 +459,11 @@ export class Sim {
     if (grab) {
       const act = this.resolveGrab(chef);
       if (act) act.run();
-      else this.emit({ type: "nope", chef: chef.id });
+      else {
+        const t = chef.target;
+        const out = t?.type === "station" && this.soldOut(this.stations[t.id]);
+        this.emit(out ? { type: "nope", chef: chef.id, msg: "Hết hàng rồi!" } : { type: "nope", chef: chef.id });
+      }
     }
     if (work) {
       const act = this.resolveWork(chef);
@@ -693,7 +776,9 @@ export class Sim {
     switch (s.kind) {
       case "crate": {
         const ing = s.ing!;
+        const out = this.soldOut(s);
         if (!held) {
+          if (out) return null;
           return {
             label: `Lấy ${INGS[ing].name.toLowerCase()}`,
             run: () => {
@@ -711,7 +796,7 @@ export class Sim {
             },
           };
         }
-        if (held.kind === "plate" && canPlate(menu, held.contents, [{ ing, state: "raw" }])) {
+        if (!out && held.kind === "plate" && canPlate(menu, held.contents, [{ ing, state: "raw" }])) {
           return {
             label: "Thêm vào đĩa",
             run: () => {
@@ -724,6 +809,7 @@ export class Sim {
       }
 
       case "counter":
+      case "belt":
       case "board":
       case "grinder":
       case "mortar": {
@@ -1042,6 +1128,9 @@ export class Sim {
           };
         }
         if (ware.drive === "press" && s.cookState === "idle") {
+          if (ware.electric && this.mods.blackout) {
+            return { label: "Mất điện!", run: () => this.emit({ type: "nope", chef: chef.id, msg: "Mất điện rồi!" }) };
+          }
           return {
             label: ware.workLabel ?? "Bật máy",
             run: () => {
@@ -1063,6 +1152,17 @@ export class Sim {
         }
       }
       if (s.kind === "sink") {
+        // Ống đang vỡ thì chưa rửa được: phải sửa đã.
+        if (this.chaos?.id === "pipe" && this.chaos.at === s.id) {
+          if (held) return null;
+          return {
+            label: "Sửa ống nước",
+            run: () => {
+              chef.workOn = s.id;
+              chef.workBeat = 0.3;
+            },
+          };
+        }
         if (!held && s.dirty > 0) {
           return {
             label: "Rửa đĩa",
@@ -1141,6 +1241,21 @@ export class Sim {
       return;
     }
     if (s.kind === "sink") {
+      const ch = this.chaos;
+      if (ch?.id === "pipe" && ch.at === s.id) {
+        ch.fix += dt / FIX_TIME;
+        if (chef.workBeat >= 0.3) {
+          chef.workBeat -= 0.3;
+          this.emit({ type: "wash", station: s.id });
+        }
+        if (ch.fix >= 1) {
+          chef.workOn = -1;
+          this.score += PIPE_BONUS;
+          this.emit({ type: "pipeFixed", station: s.id, chef: chef.id, bonus: PIPE_BONUS });
+          this.endChaos();
+        }
+        return;
+      }
       if (s.dirty <= 0) {
         chef.workOn = -1;
         return;
@@ -1286,6 +1401,7 @@ export class Sim {
     const p = portionOf(item);
     switch (s.kind) {
       case "counter":
+      case "belt":
       case "board":
       case "grinder":
       case "mortar":
@@ -1394,6 +1510,8 @@ export class Sim {
       const ware = WARES[s.ware!];
       // Lò than chỉ chín khi có người quạt: phần đó nằm trong stepWork.
       if (ware.drive === "work") continue;
+      // Mất điện: máy chạy điện đứng im, có điện lại thì chạy tiếp.
+      if (ware.electric && this.mods.blackout) continue;
       const half = ware.cookTime / 2;
       if (s.cookState === "done") {
         // Dụng cụ không cháy (xửng hấp, phin...) thì chín xong cứ để đó.
@@ -1478,29 +1596,158 @@ export class Sim {
     if (this.chaos) {
       this.chaos.t -= dt;
       const thiefGone = this.chaos.id === "thief" && this.thief.state === "none";
-      if (this.chaos.t <= 0 || thiefGone) {
-        this.emit({ type: "chaosEnd", id: this.chaos.id });
-        this.chaos = null;
-        this.chaosNext = cfg ? this.rand(cfg.every[0], cfg.every[1]) : Infinity;
-      }
+      if (this.chaos.t <= 0 || thiefGone) this.endChaos();
       return;
     }
     if (!cfg) return;
     this.chaosNext -= dt;
     if (this.chaosNext > 0 || this.time < 16) return;
-    let pool = cfg.pool;
+    // Sự kiện gắn với một trạm chỉ xảy ra khi bếp có trạm đó.
+    let pool = cfg.pool.filter((id) => (id !== "pipe" || this.stations.some((s) => s.kind === "sink")) && (id !== "shortage" || this.stations.some((s) => s.kind === "crate")));
     if (pool.length > 1) pool = pool.filter((id) => id !== this.lastChaos);
+    if (pool.length === 0) {
+      this.chaosNext = this.rand(cfg.every[0], cfg.every[1]);
+      return;
+    }
     this.startChaos(pool[Math.floor(this.rng() * pool.length)]);
+  }
+
+  private endChaos() {
+    if (!this.chaos) return;
+    const cfg = this.level.chaos;
+    this.emit({ type: "chaosEnd", id: this.chaos.id });
+    this.chaos = null;
+    this.chaosNext = cfg ? this.rand(cfg.every[0], cfg.every[1]) : Infinity;
   }
 
   startChaos(id: ChaosId) {
     const total = CHAOS_INFO[id].duration;
-    this.chaos = { id, t: total, total };
+    let at = -1;
+    if (id === "pipe") at = this.stations.find((s) => s.kind === "sink")?.id ?? -1;
+    if (id === "shortage") {
+      const crates = this.stations.filter((s) => s.kind === "crate");
+      if (crates.length) at = crates[Math.floor(this.rng() * crates.length)].id;
+    }
+    this.chaos = { id, t: total, total, at, fix: 0 };
+    // Ống vỡ giữa lúc đang rửa đĩa: buông tay ra đã, muốn sửa thì bấm lại.
+    if (id === "pipe") for (const c of this.chefs) if (c.workOn === at) c.workOn = -1;
     this.lastChaos = id;
     this.emit({ type: "chaosStart", id });
     if (id === "rush" && this.orders.length < this.level.maxOrders) this.spawnOrder();
     if (id === "vip") this.spawnOrder(true);
     if (id === "thief") this.spawnThief();
+  }
+
+  // ------------------------------------------------------ bếp biến đổi
+
+  private stepTwist(dt: number) {
+    const tw = this.level.twist;
+    if (!tw) return;
+    if (tw.kind === "carousel") {
+      const before = this.spin.t;
+      this.spin.t -= dt;
+      if (before > SPIN_WARN && this.spin.t <= SPIN_WARN) this.emit({ type: "spinWarn" });
+      if (this.spin.t <= 0) {
+        this.setSpin(this.spin.n + 1);
+        this.spin.t = tw.every;
+        this.emit({ type: "spin" });
+      }
+      return;
+    }
+    const zn = this.zone;
+    if (zn) {
+      zn.t -= dt;
+      if (zn.t > 0) return;
+      if (!zn.on) {
+        zn.on = true;
+        zn.t = tw.last;
+        this.emit({ type: "zoneOn", effect: zn.effect });
+        return;
+      }
+      this.zone = null;
+      this.zoneNext = this.rand(tw.every[0], tw.every[1]);
+      this.emit({ type: "zoneOff" });
+      return;
+    }
+    this.zoneNext -= dt;
+    if (this.zoneNext > 0 || this.time < tw.last + 6) return;
+    this.zone = this.placeZone(tw);
+    this.emit({ type: "zoneWarn", effect: tw.effect });
+  }
+
+  /** Chọn một mảng sàn ngẫu nhiên để ngập/đóng băng, ưu tiên chỗ có nhiều ô đi lại được. */
+  private placeZone(tw: Extract<Twist, { kind: "zone" }>): Zone {
+    const w = Math.min(tw.size[0], this.W);
+    const h = Math.min(tw.size[1], this.H);
+    let best = { c0: 0, r0: 0, floor: -1 };
+    for (let i = 0; i < 10; i++) {
+      const c0 = Math.floor(this.rng() * (this.W - w + 1));
+      const r0 = Math.floor(this.rng() * (this.H - h + 1));
+      let floor = 0;
+      for (let r = r0; r < r0 + h; r++) for (let c = c0; c < c0 + w; c++) if (this.isFloor(c, r)) floor++;
+      if (floor > best.floor) best = { c0, r0, floor };
+      if (floor >= w * h * 0.6) break;
+    }
+    return { effect: tw.effect, c0: best.c0, r0: best.r0, c1: best.c0 + w - 1, r1: best.r0 + h - 1, t: ZONE_WARN, on: false };
+  }
+
+  /**
+   * Đặt các trạm của mâm xoay vào đúng ô sau `n` lần đổi chỗ. Tính từ vị trí đầu màn nên gọi
+   * bao nhiêu lần cũng ra cùng kết quả: máy khách chơi online gọi lại mỗi khi nhận snapshot.
+   * Tập ô của vòng không đổi, chỉ đổi trạm nào đứng ở ô nào, nên lối đi vẫn y nguyên.
+   */
+  setSpin(n: number) {
+    const tw = this.level.twist;
+    if (tw?.kind !== "carousel") return;
+    this.spin.n = n;
+    const len = tw.ring.length;
+    this.ringIds.forEach((id, i) => {
+      const [c, r] = tw.ring[(i + n) % len];
+      const s = this.stations[id];
+      s.c = c;
+      s.r = r;
+      s.face = this.faceAt(c, r);
+      this.grid[r * this.W + c] = id;
+    });
+  }
+
+  /** Băng chuyền kế tiếp theo hướng chạy, hoặc null nếu tới cuối dây. */
+  private beltAfter(b: Station) {
+    const [dc, dr] = DIRS[b.dir];
+    const id = this.tileAt(b.c + dc, b.r + dr);
+    const next = id >= 0 ? this.stations[id] : null;
+    return next?.kind === "belt" ? next : null;
+  }
+
+  private stepBelts(dt: number) {
+    if (this.belts.length === 0) return;
+    this.beltT += dt;
+    if (this.beltT < BELT_STEP) return;
+    this.beltT -= BELT_STEP;
+    // Một ô "sẽ trống" nếu nó đang trống, hoặc món trên nó đi tiếp được. Vòng kín đầy món thì cả vòng cùng quay.
+    const memo = new Map<number, boolean>();
+    const clears = (b: Station, seen: Set<number>): boolean => {
+      if (!b.item) return true;
+      const known = memo.get(b.id);
+      if (known !== undefined) return known;
+      if (seen.has(b.id)) return true;
+      seen.add(b.id);
+      const next = this.beltAfter(b);
+      const ok = next !== null && clears(next, seen);
+      memo.set(b.id, ok);
+      return ok;
+    };
+    const moves: { item: Item; to: Station }[] = [];
+    for (const b of this.belts) {
+      if (!b.item || !clears(b, new Set())) continue;
+      moves.push({ item: b.item, to: this.beltAfter(b)! });
+      b.item = null;
+    }
+    for (const m of moves) {
+      // Hai nhánh đổ về cùng một ô: món tới sau rơi xuống sàn cạnh đó.
+      if (m.to.item) this.land(m.item, m.to.c + 0.5, m.to.r + 0.5);
+      else m.to.item = m.item;
+    }
   }
 
   // ---------------------------------------------------------- tên trộm
@@ -1678,7 +1925,10 @@ export class Sim {
     if (th.state === "grab") {
       th.t -= dt;
       if (th.t > 0) return;
-      const loot = th.target >= 0 ? this.thiefTake(this.stations[th.target]) : null;
+      // Trạm trên mâm xoay có thể đã chạy sang chỗ khác: với không tới thì coi như trộm hụt.
+      const s = th.target >= 0 ? this.stations[th.target] : null;
+      const inReach = s !== null && Math.hypot(s.c + 0.5 - th.x, s.r + 0.5 - th.z) < 1.6;
+      const loot = s && inReach ? this.thiefTake(s) : null;
       if (!loot && !this.thiefRetargeted) {
         // Món định trộm đã bị lấy mất: thử tìm mục tiêu khác đúng một lần.
         this.thiefRetargeted = true;
