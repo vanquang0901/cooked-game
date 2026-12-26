@@ -1,9 +1,10 @@
 import * as THREE from "three";
 import type { IngId, Station } from "../types";
 import { buildCleanPlate, buildIng } from "./food";
-import { PALETTE, at, ball, box, cyl, dome, group, hash, torus } from "./kit";
+import { PALETTE, at, ball, box, cyl, dome, group, hash, shadows, torus } from "./kit";
 import { counterBody, drawerFront, makeFire, stoveBody } from "./station-parts";
 import { buildLandWare, buildPrepStation } from "./stations-lands";
+import { VESSELS, buildVessel } from "./vessels";
 
 /**
  * Model các trạm trong bếp. Mỗi trạm tách thành hai phần:
@@ -43,6 +44,8 @@ export interface StationView {
   top: number;
   flames: THREE.Object3D[];
   burner: THREE.Mesh | null;
+  /** Thân nồi/chảo nhấc được khỏi bếp: ẩn đi khi đầu bếp đã bưng nó đi. */
+  vessel: THREE.Object3D | null;
   /** Nơi hiển thị nguyên liệu trong nồi/chảo. */
   wareContents: THREE.Group | null;
   liquid: THREE.Mesh | null;
@@ -163,6 +166,7 @@ export function buildStation(s: Station): StationView {
     top: 0.9,
     flames: [],
     burner: null,
+    vessel: null,
     wareContents: null,
     liquid: null,
     rackPlates: [],
@@ -221,26 +225,18 @@ export function buildStation(s: Station): StationView {
         liquidFull: 0xdcae6a,
         hideDone: false,
       };
+      // Chảo và nồi nhấc được khỏi bếp nên nằm ở phần `live`, không gộp vào lưới tĩnh.
+      view.vessel = shadows(buildVessel(s.ware!)!);
+      live.add(view.vessel);
       if (s.ware === "pan") {
-        fixed.add(
-          at(cyl(0.34, 0.27, 0.075, 0x3b3f47, 26), 0, 0.955, 0),
-          at(cyl(0.305, 0.305, 0.01, 0x24262b, 24), 0, 0.99, 0),
-          at(torus(0.33, 0.016, 0x4a4f59, Math.PI * 2, 28), 0, 0.993, 0, Math.PI / 2),
-          at(box(0.085, 0.04, 0.36, 0x23252a, 0.016), 0, 0.975, 0.47),
-        );
         view.look = look;
       } else {
-        fixed.add(
-          at(cyl(0.31, 0.29, 0.34, 0x5f86b8, 26), 0, 1.085, 0),
-          at(torus(0.305, 0.022, 0x8fb0d9, Math.PI * 2, 28), 0, 1.255, 0, Math.PI / 2),
-          at(box(0.1, 0.05, 0.16, 0x33373f, 0.02), -0.36, 1.17, 0),
-          at(box(0.1, 0.05, 0.16, 0x33373f, 0.02), 0.36, 1.17, 0),
-        );
+        const water = VESSELS.pot!.liquid!;
         const liquid = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.285, 0.285, 0.02, 24),
-          new THREE.MeshLambertMaterial({ color: 0x9bd3ee }),
+          new THREE.CylinderGeometry(water.r, water.r, 0.02, 24),
+          new THREE.MeshLambertMaterial({ color: water.empty }),
         );
-        at(liquid, 0, 1.2, 0);
+        at(liquid, 0, water.y, 0);
         live.add(liquid);
         view.liquid = liquid;
         view.look = { ...look, y: 1.18, one: 0.8, many: 0.6, barY: 2.05, steamY: 1.3, liquid: "pot" };

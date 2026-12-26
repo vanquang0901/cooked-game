@@ -40,6 +40,9 @@ function sameItem(a: Item | null, b: Item | null, what: string) {
   if (a.kind === "ing" && b.kind === "ing") {
     expect({ ...b, chop: 0 }, what).toEqual({ ...a, chop: 0 });
     near(a.chop, b.chop, 0.001, `${what} chop`);
+  } else if (a.kind === "ware" && b.kind === "ware") {
+    expect({ ...b, cook: 0 }, what).toEqual({ ...a, cook: 0 });
+    near(a.cook, b.cook, 0.01, `${what} cook`);
   } else {
     expect(b, what).toEqual(a);
   }
@@ -81,6 +84,7 @@ function expectSame(host: Sim, guest: Sim) {
     sameItem(h.item, g.item, what);
     expect(g.contents, what).toEqual(h.contents);
     expect(g.cookState, what).toBe(h.cookState);
+    expect(g.bare, `${what} bare`).toBe(h.bare);
     near(h.cook, g.cook, 0.01, `${what} cook`);
     near(h.wash, g.wash, 0.001, `${what} wash`);
     expect(g.dirty, what).toBe(h.dirty);
@@ -262,6 +266,51 @@ describe("snapshot: mã hóa rồi chép lại", () => {
     expect(g.guest.chefs[0].held).toMatchObject({ kind: "ing", state: "burnt" });
   });
 
+  it("nhấc chảo đi: bếp trơ trọi, chảo trên tay, kê lên bàn, rơi xuống sàn rồi về lại bếp", () => {
+    const g = pair();
+    const stove = g.kind("stove");
+    const table = g.host.stations.find((s) => s.kind === "counter" && s.c === 3 && s.r === 0)!;
+    /** Đứng yên hẳn trước trạm rồi mới bấm, để cú bấm không rơi vào trạm bên cạnh. */
+    const press = (station: Station) => {
+      g.use(station, null);
+      g.wait(0.25);
+      g.use(station, "grab");
+      g.sync();
+    };
+    press(g.crate("egg"));
+    press(stove);
+    g.wait(2);
+    press(stove);
+    expect(g.guest.chefs[0].held).toMatchObject({ kind: "ware", ware: "pan", cookState: "cooking", contents: [{ ing: "egg", state: "raw" }] });
+    expect(g.guest.stations[stove.id]).toMatchObject({ bare: true, contents: [], cookState: "idle" });
+    // Chảo rời bếp thì ngừng chín ở cả hai máy.
+    g.wait(8);
+    expect(g.guest.chefs[0].held).toMatchObject({ kind: "ware", cookState: "cooking" });
+
+    press(table);
+    expect(g.guest.stations[table.id].item).toMatchObject({ kind: "ware", ware: "pan", contents: [{ ing: "egg" }] });
+    expect(g.guest.chefs[0].held).toBeNull();
+    expect(g.guest.stations[stove.id].bare).toBe(true);
+
+    // Người chơi rớt mạng lúc đang bưng chảo: chảo nằm lại trên sàn, ai nhặt cũng được.
+    press(table);
+    g.host.benchChef(0);
+    g.sync();
+    expect(g.guest.floor).toHaveLength(1);
+    expect(g.guest.floor[0].item).toMatchObject({ kind: "ware", ware: "pan" });
+    g.wait(0.3);
+    g.tick([{ ...EMPTY_INPUT, grab: true }]);
+    g.sync();
+    expect(g.host.chefs[0].held).toMatchObject({ kind: "ware", ware: "pan" });
+
+    press(stove);
+    expect(g.guest.stations[stove.id]).toMatchObject({ bare: false, cookState: "cooking" });
+    g.waitFor(() => stove.cookState === "done", WARES.pan.cookTime);
+    g.sync();
+    expect(g.guest.stations[stove.id].contents).toEqual([{ ing: "egg", state: "cooked" }]);
+    expect(g.biggest()).toBeLessThan(900);
+  });
+
   it("đồ đang bay, đồ rơi trên sàn và mục tiêu là món trên sàn", () => {
     const g = pair();
     g.use(g.crate("tomato"), "grab");
@@ -340,8 +389,9 @@ describe("snapshot: mã hóa rồi chép lại", () => {
     const good = wire(encodeSnapshot(g.host));
     const broken: Snapshot[] = [
       { ...good, ch: [good.ch[0]] },
-      { ...good, sn: [[999, 0, 0, 0, 0, 0, 0]] },
-      { ...good, sn: [[0, [0, 5, 4000, 0], 0, 0, 0, 0, 0]] },
+      { ...good, sn: [[999, 0, 0, 0, 0, 0, 0, 0]] },
+      { ...good, sn: [[0, [0, 5, 4000, 0], 0, 0, 0, 0, 0, 0]] },
+      { ...good, fl: [[[3, 9, 99, 0, 0], 1, 1]] },
       { ...good, or: [[1, 99, 5, 5, 0]] },
       { ...good, fl: [[[7, 1, 1], 1, 1]] },
       { ...good, x: [42, 1, 1] },

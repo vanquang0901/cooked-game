@@ -113,7 +113,7 @@ const SAIGON: LevelDef[] = [
     land: "saigon",
     name: "Trưa nắng",
     tagline: "Bánh mì nóng giòn",
-    tip: "Món mới: chảo rán! Trứng cho thẳng vào chảo, thịt phải thái trước. Chín rồi thì đem đĩa tới múc, để lâu là khét.",
+    tip: "Món mới: chảo rán! Trứng cho thẳng vào chảo, thịt phải thái trước. Chín rồi thì cầm đĩa tới múc, hoặc tay không nhấc cả chảo mang ra chỗ đĩa. Để lâu trên bếp là khét.",
     map: [
       "#be#FF#BB#mc#",
       "L...........W",
@@ -137,7 +137,7 @@ const SAIGON: LevelDef[] = [
     land: "saigon",
     name: "Xế chiều",
     tagline: "Cơm tấm khói bay",
-    tip: "Món mới: nồi cơm! Coi chừng Chôm Chôm, con gấu mèo chuyên chôm đồ. Chạy tới đuổi hoặc ném đồ trúng nó.",
+    tip: "Món mới: nồi cơm! Nồi cũng nhấc đi được như chảo, và rời bếp thì không khét. Coi chừng Chôm Chôm, con gấu mèo chuyên chôm đồ: chạy tới đuổi hoặc ném đồ trúng nó.",
     map: [
       "#gm#PP#FF#ec#",
       "#...........W",

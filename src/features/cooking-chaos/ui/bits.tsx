@@ -172,8 +172,14 @@ export function workHint(tools?: { preps: PrepKind[]; wares: WareKind[] }) {
   return [...new Set(verbs), "Rửa", "Ném đồ đang cầm"].join(" · ");
 }
 
+/** Việc của phím Lấy/Đặt. Màn nào có nồi chảo nhấc được khỏi bếp thì nhắc thêm "Nhấc nồi". */
+export function grabHint(tools?: { wares: WareKind[] }) {
+  const lift = (tools?.wares ?? []).some((w) => WARES[w].portable);
+  return ["Lấy", "Đặt", ...(lift ? ["Nhấc nồi"] : []), "Giao món"].join(" · ");
+}
+
 /** Bảng phím điều khiển theo chế độ chơi. Chỉ hiện trong thẻ giới thiệu màn và menu tạm dừng. */
-export function Controls({ mode, work = workHint() }: { mode: Mode; work?: string }) {
+export function Controls({ mode, work = workHint(), grab = grabHint() }: { mode: Mode; work?: string; grab?: string }) {
   const players = mode === "duo" ? [0, 1] : [0];
   return (
     <div className={`grid gap-3 ${mode === "duo" ? "sm:grid-cols-2" : ""}`}>
@@ -199,7 +205,7 @@ export function Controls({ mode, work = workHint() }: { mode: Mode; work?: strin
               <Keys>
                 <span className={s.key}>{k.grab}</span>
               </Keys>
-              <span>Lấy · Đặt · Giao món</span>
+              <span>{grab}</span>
               <Keys>
                 <span className={s.key}>{k.work}</span>
               </Keys>

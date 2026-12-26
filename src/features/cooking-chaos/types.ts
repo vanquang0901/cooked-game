@@ -60,7 +60,14 @@ export interface Portion {
 export type Item =
   | { id: number; kind: "ing"; ing: IngId; state: IngState; chop: number }
   | { id: number; kind: "plate"; contents: Portion[] }
-  | { id: number; kind: "dirty"; count: number };
+  | { id: number; kind: "dirty"; count: number }
+  /**
+   * Nồi/chảo đã nhấc khỏi bếp, mang theo đồ đang nấu và tiến độ nấu. Rời lửa thì ngừng chín,
+   * cũng ngừng cháy; đặt lại lên bếp là nấu tiếp từ chỗ cũ.
+   */
+  | { id: number; kind: "ware"; ware: WareKind; contents: Portion[]; cook: number; cookState: CookState };
+
+export type WareItem = Extract<Item, { kind: "ware" }>;
 
 export type WareKind =
   | "pan"
@@ -109,6 +116,8 @@ export interface Station {
   ing: IngId | null;
   /** Dụng cụ nấu gắn trên bếp (stove). */
   ware: WareKind | null;
+  /** Bếp đang trơ trọi vì nồi/chảo của nó đã bị nhấc đi: không nấu được cho tới khi đặt lại. */
+  bare: boolean;
   contents: Portion[];
   /** Số giây đã nấu. Chín khi vượt cookTime, cháy khi vượt cookTime + burnTime. */
   cook: number;
@@ -307,6 +316,8 @@ export interface LevelDef {
   chaos: { pool: ChaosId[]; first: number; every: [number, number] } | null;
   stars: [number, number, number];
   mood: LevelMood;
+  /** Ô trống giữa bếp của màn này là nước hay đá, nếu khác với mặc định của vùng đất. */
+  gap?: "water" | "rock";
 }
 
 /** Sự kiện một-lần mà mô phỏng phát ra để phần hình và âm phản hồi. */

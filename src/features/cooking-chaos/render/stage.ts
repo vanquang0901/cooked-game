@@ -8,6 +8,7 @@ import type { IconSet } from "./icons";
 import { canvasTexture, shadows } from "./kit";
 import { Particles } from "./particles";
 import type { StationView } from "./stations";
+import { VESSELS } from "./vessels";
 import { buildWorld, type Seat, type World } from "./world";
 
 const PITCH = (56 * Math.PI) / 180;
@@ -455,7 +456,13 @@ export class Stage {
       root.updateMatrixWorld(true);
       if (chef.held) {
         v.rig.hold.getWorldPosition(this.tmp);
-        this.showItem(chef.held, this.tmp.x, this.tmp.y - (chef.held.kind === "ing" ? 0.06 : 0), this.tmp.z, chef.dir, dt, false, 0.92);
+        const held = chef.held;
+        if (held.kind === "ware") {
+          // Bưng nồi/chảo: quay cán chảo về phía người cầm, và thu nhỏ một chút cho khỏi che mất đầu bếp.
+          this.showItem(held, this.tmp.x, this.tmp.y - 0.04, this.tmp.z, chef.dir + Math.PI, dt, false, VESSELS[held.ware]?.held ?? 0.8);
+        } else {
+          this.showItem(held, this.tmp.x, this.tmp.y - (held.kind === "ing" ? 0.06 : 0), this.tmp.z, chef.dir, dt, false, 0.92);
+        }
       }
       v.light.intensity = 10 * this.dark;
 
@@ -621,6 +628,9 @@ export class Stage {
     const z = s.r + 0.5;
     const ware = WARES[s.ware!];
     const look = v.look!;
+    // Nồi/chảo đã bị nhấc đi: chỉ còn mặt bếp trơ trọi, tắt lửa.
+    if (v.vessel) v.vessel.visible = !s.bare;
+    if (v.liquid && look.liquid === "pot") v.liquid.visible = !s.bare;
     const n = s.contents.length;
     const burnt = s.cookState === "burnt";
     const done = s.cookState === "done";
@@ -677,7 +687,7 @@ export class Stage {
     if (v.wareContents) {
       // Máy xay: bật máy là trái cây tan thành sinh tố. Phin: pha xong chỉ còn ly cà phê.
       const blended = look.liquid === "tint" && s.cookState !== "idle" && !burnt;
-      v.wareContents.visible = !blended && !(look.hideDone && done);
+      v.wareContents.visible = !s.bare && !blended && !(look.hideDone && done);
       v.kick = s.kind === "stove" ? Math.max(0, v.kick - dt * 3.5) : v.kick;
       v.wareContents.position.y = look.y + (cooking ? Math.sin(this.time * 14) * 0.006 : 0) + Math.sin(v.kick * Math.PI) * 0.22;
       v.wareContents.rotation.x = v.kick * Math.PI;

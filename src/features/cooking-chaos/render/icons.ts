@@ -70,7 +70,7 @@ export function bakeIcons(size = 160): IconSet {
   for (const id of RECIPE_IDS) shoot(`dish:${id}`, buildDish(id), 0.8, 0.5, undefined, 1.0);
   // Trạm bếp: để thẻ giới thiệu vùng đất và màn chơi chỉ cho người chơi dụng cụ mới trông ra sao.
   const stationIcon = (name: string, spec: Partial<Station>) => {
-    const st: Station = { id: 0, kind: "counter", c: 0, r: 0, face: 0, item: null, ing: null, ware: null, contents: [], cook: 0, cookState: "idle", dirty: 0, wash: 0, clean: 0, ...spec };
+    const st: Station = { id: 0, kind: "counter", c: 0, r: 0, face: 0, item: null, ing: null, ware: null, bare: false, contents: [], cook: 0, cookState: "idle", dirty: 0, wash: 0, clean: 0, ...spec };
     const v = buildStation(st);
     const g = new THREE.Group();
     g.add(v.fixed, v.live);

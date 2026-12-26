@@ -39,21 +39,34 @@ function make(over: Partial<LevelDef> = {}, skins = ["cat"]) {
     if (!s) throw new Error("không tìm thấy trạm");
     return s;
   };
-  /** Đi tới trạm bằng input thật rồi bấm một phím. */
-  const use = (station: Station, key: "grab" | "work", chefId = 0) => {
+  const send = (chefId: number, input: ChefInput) => {
+    const inputs = [EMPTY_INPUT, EMPTY_INPUT];
+    inputs[chefId] = input;
+    tick(inputs);
+  };
+  /**
+   * Đi tới đứng trước trạm bằng input thật và chờ đầu bếp dừng hẳn. Còn đang trôi mà bấm thì cú bấm
+   * có thể rơi vào trạm bên cạnh, vì mục tiêu được chọn lại sau mỗi bước di chuyển.
+   */
+  const face = (station: Station, chefId = 0) => {
+    const chef = sim.chefs[chefId];
+    let still = 0;
     for (let i = 0; i < 900; i++) {
-      const { input, ready } = approach(sim, sim.chefs[chefId], station);
-      if (ready) {
-        const inputs = [EMPTY_INPUT, EMPTY_INPUT];
-        inputs[chefId] = { ...EMPTY_INPUT, [key]: true };
-        tick(inputs);
-        return;
+      const { input, ready } = approach(sim, chef, station);
+      if (!ready) {
+        still = 0;
+        send(chefId, input);
+        continue;
       }
-      const inputs = [EMPTY_INPUT, EMPTY_INPUT];
-      inputs[chefId] = input;
-      tick(inputs);
+      if (++still >= 6 && Math.hypot(chef.vx, chef.vz) < 0.02) return;
+      send(chefId, EMPTY_INPUT);
     }
     throw new Error(`không tới được trạm ${station.kind} (${station.c},${station.r})`);
+  };
+  /** Đi tới trạm bằng input thật rồi bấm một phím. */
+  const use = (station: Station, key: "grab" | "work", chefId = 0) => {
+    face(station, chefId);
+    send(chefId, { ...EMPTY_INPUT, [key]: true });
   };
   const wait = (seconds: number) => {
     for (let i = 0; i < seconds * 60; i++) tick();
@@ -65,9 +78,18 @@ function make(over: Partial<LevelDef> = {}, skins = ["cat"]) {
     }
     throw new Error("hết thời gian chờ");
   };
+  /** Đi tới đứng trước trạm (không bấm gì) rồi trả về gợi ý đang hiện cho phím Lấy/Đặt. */
+  const prompt = (station: Station, chefId = 0) => {
+    face(station, chefId);
+    // Gợi ý chỉ được tính lại vài bước một lần.
+    for (let i = 0; i < 6; i++) tick();
+    face(station, chefId);
+    return sim.chefs[chefId].promptGrab;
+  };
   const crate = (ing: string) => find((s) => s.kind === "crate" && s.ing === ing);
   const kind = (k: Station["kind"], n = 0) => sim.stations.filter((s) => s.kind === k)[n];
-  return { sim, log, tick, use, wait, waitFor, crate, kind, find };
+  const at = (c: number, r: number) => find((s) => s.c === c && s.r === r);
+  return { sim, log, tick, use, wait, waitFor, prompt, crate, kind, find, at };
 }
 
 describe("vòng chơi cơ bản", () => {
@@ -185,6 +207,290 @@ describe("nấu trên bếp", () => {
     g.use(g.kind("stove"), "grab");
     expect(g.kind("stove").contents).toHaveLength(0);
     expect(g.sim.chefs[0].held).toMatchObject({ ing: "meat", state: "raw" });
+  });
+});
+
+describe("nhấc nồi và chảo khỏi bếp", () => {
+  /** Bếp thử có một cái chảo; trứng đã vào chảo và đã chín. */
+  const friedEgg = () => {
+    const g = make({ recipes: ["banhmi_trung"] });
+    g.use(g.crate("egg"), "grab");
+    g.use(g.kind("stove"), "grab");
+    g.waitFor(() => g.kind("stove").cookState === "done", WARES.pan.cookTime + 1);
+    return g;
+  };
+
+  it("tay không bấm Lấy ở chảo là cầm cả chảo đi, bếp còn trơ trọi", () => {
+    const g = friedEgg();
+    const stove = g.kind("stove");
+    expect(g.prompt(stove)).toBe("Nhấc chảo");
+    g.use(stove, "grab");
+    expect(g.sim.chefs[0].held).toMatchObject({ kind: "ware", ware: "pan", cookState: "done", contents: [{ ing: "egg", state: "cooked" }] });
+    expect(stove.bare).toBe(true);
+    expect(stove.contents).toHaveLength(0);
+    expect(stove.cookState).toBe("idle");
+    expect(g.log.some((e) => e.type === "pickup")).toBe(true);
+    // Bếp trơ trọi không cho lấy gì thêm, cũng không nhận nguyên liệu.
+    g.use(g.at(3, 0), "grab");
+    expect(g.at(3, 0).item).toMatchObject({ kind: "ware", ware: "pan" });
+    expect(g.prompt(stove)).toBeNull();
+    g.use(g.crate("egg"), "grab");
+    g.use(stove, "grab");
+    expect(g.sim.chefs[0].held).toMatchObject({ kind: "ing", ing: "egg" });
+    expect(stove.contents).toHaveLength(0);
+  });
+
+  it("bưng chảo tới chỗ đĩa, đổ ra, trả chảo về bếp rồi giao món", () => {
+    const g = friedEgg();
+    g.wait(2);
+    const stove = g.kind("stove");
+    const table = g.at(3, 0);
+    // Xếp sẵn một đĩa bánh mì trên bàn.
+    g.use(g.kind("rack"), "grab");
+    g.use(g.crate("bread"), "grab");
+    g.use(table, "grab");
+    expect(table.item).toMatchObject({ kind: "plate", contents: [{ ing: "bread", state: "raw" }] });
+
+    g.use(stove, "grab");
+    expect(g.prompt(table)).toBe("Đổ ra đĩa");
+    g.use(table, "grab");
+    expect(table.item).toMatchObject({ kind: "plate", contents: [{ ing: "bread" }, { ing: "egg", state: "cooked" }] });
+    // Chảo vẫn trên tay nhưng đã trống.
+    expect(g.sim.chefs[0].held).toMatchObject({ kind: "ware", ware: "pan", contents: [], cookState: "idle" });
+    expect(g.log.some((e) => e.type === "plateUp")).toBe(true);
+
+    expect(g.prompt(stove)).toBe("Đặt chảo lên bếp");
+    g.use(stove, "grab");
+    expect(g.sim.chefs[0].held).toBeNull();
+    expect(stove.bare).toBe(false);
+    expect(stove.cookState).toBe("idle");
+
+    g.use(table, "grab");
+    g.use(g.kind("window"), "grab");
+    expect(g.sim.stats.served).toBe(1);
+    // Chảo dùng lại được như thường.
+    g.use(g.crate("egg"), "grab");
+    g.use(stove, "grab");
+    expect(stove.cookState).toBe("cooking");
+  });
+
+  it("cầm đĩa thì vẫn múc đồ chín ra đĩa, chảo ở lại trên bếp", () => {
+    const g = friedEgg();
+    const stove = g.kind("stove");
+    g.use(g.kind("rack"), "grab");
+    g.use(g.crate("bread"), "grab");
+    expect(g.prompt(stove)).toBe("Múc ra đĩa");
+    g.use(stove, "grab");
+    expect(g.sim.chefs[0].held).toMatchObject({ kind: "plate", contents: [{ ing: "bread" }, { ing: "egg", state: "cooked" }] });
+    expect(stove.bare).toBe(false);
+    expect(stove.contents).toHaveLength(0);
+  });
+
+  it("rời lửa thì ngừng chín và ngừng cháy, đặt lại bếp là nấu tiếp", () => {
+    const g = make({ recipes: ["banhmi_trung"] });
+    const stove = g.kind("stove");
+    g.use(g.crate("egg"), "grab");
+    g.use(stove, "grab");
+    g.wait(2);
+    g.use(stove, "grab");
+    const pan = g.sim.chefs[0].held;
+    if (pan?.kind !== "ware") throw new Error("chưa nhấc được chảo");
+    const cooked = pan.cook;
+    expect(cooked).toBeGreaterThan(1.5);
+    expect(pan.cookState).toBe("cooking");
+    g.wait(WARES.pan.cookTime + WARES.pan.burnTime + 5);
+    expect(pan.cook).toBe(cooked);
+    expect(pan.contents).toEqual([{ ing: "egg", state: "raw" }]);
+
+    g.use(stove, "grab");
+    expect(stove.cookState).toBe("cooking");
+    expect(stove.cook).toBeGreaterThanOrEqual(cooked);
+    g.wait(1);
+    expect(stove.cookState).toBe("cooking");
+    g.waitFor(() => stove.cookState === "done", WARES.pan.cookTime - cooked + 0.5);
+
+    // Chín rồi mà nhấc ra khỏi bếp thì để bao lâu cũng không khét.
+    g.use(stove, "grab");
+    g.wait(WARES.pan.burnTime + 6);
+    expect(g.sim.chefs[0].held).toMatchObject({ kind: "ware", cookState: "done", contents: [{ ing: "egg", state: "cooked" }] });
+    expect(g.log.some((e) => e.type === "burn")).toBe(false);
+  });
+
+  it("chảo kê trên bàn: cầm đĩa tới múc được, tay không thì nhấc lên lại", () => {
+    const g = friedEgg();
+    const table = g.at(3, 0);
+    g.use(g.kind("stove"), "grab");
+    g.use(table, "grab");
+    expect(g.sim.chefs[0].held).toBeNull();
+    g.use(g.kind("rack"), "grab");
+    g.use(g.crate("bread"), "grab");
+    expect(g.prompt(table)).toBe("Múc ra đĩa");
+    g.use(table, "grab");
+    expect(g.sim.chefs[0].held).toMatchObject({ kind: "plate", contents: [{ ing: "bread" }, { ing: "egg" }] });
+    expect(table.item).toMatchObject({ kind: "ware", contents: [] });
+    g.use(g.at(0, 1), "grab");
+    expect(g.prompt(table)).toBe("Nhấc chảo");
+    g.use(table, "grab");
+    expect(g.sim.chefs[0].held).toMatchObject({ kind: "ware", ware: "pan" });
+  });
+
+  it("đồ chưa chín thì không đổ ra đĩa được", () => {
+    const g = make({ recipes: ["banhmi_trung"] });
+    const table = g.at(3, 0);
+    g.use(g.kind("rack"), "grab");
+    g.use(table, "grab");
+    g.use(g.crate("egg"), "grab");
+    g.use(g.kind("stove"), "grab");
+    g.wait(1);
+    g.use(g.kind("stove"), "grab");
+    expect(g.prompt(table)).toBeNull();
+    g.use(table, "grab");
+    expect(table.item).toMatchObject({ kind: "plate", contents: [] });
+    expect(g.sim.chefs[0].held).toMatchObject({ kind: "ware", contents: [{ ing: "egg", state: "raw" }] });
+  });
+
+  it("đổ bỏ đồ trong chảo vào thùng rác, chảo còn nguyên trên tay", () => {
+    const g = make({ recipes: ["banhmi_trung"] });
+    g.use(g.crate("egg"), "grab");
+    g.use(g.kind("stove"), "grab");
+    g.wait(1);
+    g.use(g.kind("stove"), "grab");
+    expect(g.prompt(g.kind("trash"))).toBe("Đổ bỏ");
+    g.use(g.kind("trash"), "grab");
+    expect(g.sim.chefs[0].held).toMatchObject({ kind: "ware", ware: "pan", contents: [], cook: 0, cookState: "idle" });
+    expect(g.log.some((e) => e.type === "trash")).toBe(true);
+    // Chảo trống không còn gì để đổ.
+    expect(g.prompt(g.kind("trash"))).toBeNull();
+  });
+
+  it("chảo không kê lên thớt, không giao ở quầy, và chỉ về đúng loại bếp của nó", () => {
+    const g = make({ recipes: ["comtam_trung"], map: ["#rg#BBLKFP#", "#.........W", "#.........D", "T.1..me.2.#"] });
+    const pan = g.find((s) => s.ware === "pan");
+    const pot = g.find((s) => s.ware === "pot");
+    // Nhấc nồi cơm ra kê lên bàn để bếp nồi trơ trọi.
+    g.use(g.crate("rice"), "grab");
+    g.use(pot, "grab");
+    g.use(pot, "grab");
+    expect(g.sim.chefs[0].held).toMatchObject({ kind: "ware", ware: "pot", contents: [{ ing: "rice" }] });
+    g.use(g.at(0, 1), "grab");
+    expect(pot.bare).toBe(true);
+
+    g.use(g.crate("egg"), "grab");
+    g.use(pan, "grab");
+    g.use(pan, "grab");
+    const held = () => g.sim.chefs[0].held;
+    expect(held()).toMatchObject({ kind: "ware", ware: "pan" });
+    for (const station of [g.kind("board", 0), g.kind("window"), g.kind("rack"), g.kind("sink"), pot]) {
+      expect(g.prompt(station)).toBeNull();
+      g.use(station, "grab");
+      expect(held()).toMatchObject({ kind: "ware", ware: "pan" });
+    }
+    expect(pot.bare).toBe(true);
+    g.use(pan, "grab");
+    expect(held()).toBeNull();
+    expect(pan.bare).toBe(false);
+  });
+
+  it("nồi rời bếp vẫn nhận thêm nguyên liệu nhưng chỉ chín khi lên bếp lại", () => {
+    const g = make({ recipes: ["comtam"], map: ["#rg#BB#LKP#", "#.........W", "#.........D", "T.1..mc.2.#"] });
+    const pot = g.kind("stove");
+    const table = g.at(3, 0);
+    g.use(g.crate("rice"), "grab");
+    g.use(pot, "grab");
+    g.use(pot, "grab");
+    g.use(table, "grab");
+    expect(table.item).toMatchObject({ kind: "ware", ware: "pot", contents: [{ ing: "rice", state: "raw" }] });
+
+    // Thịt đã thái bỏ vào nồi đang kê trên bàn.
+    g.use(g.crate("meat"), "grab");
+    g.use(g.kind("board", 0), "work");
+    g.waitFor(() => g.sim.chefs[0].workOn === -1, 6);
+    g.use(g.kind("board", 0), "grab");
+    expect(g.prompt(table)).toBe("Cho vào nồi");
+    g.use(table, "grab");
+    expect(g.sim.chefs[0].held).toBeNull();
+    const item = table.item;
+    if (item?.kind !== "ware") throw new Error("nồi không còn trên bàn");
+    expect(item.contents).toHaveLength(2);
+    const cooked = item.cook;
+    g.wait(WARES.pot.cookTime + 2);
+    expect(item.cook).toBe(cooked);
+    expect(item.cookState).toBe("cooking");
+
+    g.use(table, "grab");
+    g.use(pot, "grab");
+    expect(pot.bare).toBe(false);
+    g.waitFor(() => pot.cookState === "done", WARES.pot.cookTime + 1);
+    expect(pot.contents.every((q) => q.state === "cooked")).toBe(true);
+  });
+
+  it("đồ cháy thì vẫn dọn bằng tay, không nhấc chảo", () => {
+    const g = make({ recipes: ["banhmi_trung"] });
+    const stove = g.kind("stove");
+    g.use(g.crate("egg"), "grab");
+    g.use(stove, "grab");
+    g.waitFor(() => stove.cookState === "burnt", WARES.pan.cookTime + WARES.pan.burnTime + 6);
+    expect(g.prompt(stove)).toBe("Dọn đồ cháy");
+    g.use(stove, "grab");
+    expect(g.sim.chefs[0].held).toMatchObject({ kind: "ing", state: "burnt" });
+    expect(stove.bare).toBe(false);
+  });
+
+  it("dụng cụ gắn liền với bếp (xửng hấp) thì vẫn lấy ra từng món", () => {
+    const g = make({ recipes: ["banhbeo"], map: ["#js#BB#LKS#", "#.........W", "#.........D", "T.1..rc.2.#"] });
+    const steamer = g.kind("stove");
+    g.use(g.crate("bot"), "grab");
+    g.use(steamer, "grab");
+    g.waitFor(() => steamer.cookState === "done", WARES.steamer.cookTime + 1);
+    expect(g.prompt(steamer)).toBe("Lấy ra");
+    g.use(steamer, "grab");
+    expect(g.sim.chefs[0].held).toMatchObject({ kind: "ing", ing: "bot", state: "cooked" });
+    expect(steamer.bare).toBe(false);
+  });
+
+  it("ném nguyên liệu trúng bếp trơ trọi thì rơi xuống sàn", () => {
+    const g = friedEgg();
+    const stove = g.kind("stove");
+    g.use(stove, "grab");
+    g.use(g.at(3, 0), "grab");
+    g.use(g.crate("egg"), "grab");
+    // Đứng ngay dưới bếp, lùi một chút rồi quay mặt lên bắc và ném.
+    g.prompt(stove);
+    for (let i = 0; i < 20; i++) g.tick([{ ...EMPTY_INPUT, mz: 1 }]);
+    for (let i = 0; i < 6; i++) g.tick([{ ...EMPTY_INPUT, mz: -0.2 }]);
+    g.tick([{ ...EMPTY_INPUT, work: true }]);
+    expect(g.sim.shots).toHaveLength(1);
+    g.wait(1);
+    expect(stove.contents).toHaveLength(0);
+    expect(g.sim.floor.some((f) => f.item.kind === "ing" && f.item.ing === "egg")).toBe(true);
+  });
+
+  it("tên trộm không tha nồi chảo đi", () => {
+    const g = friedEgg();
+    g.use(g.kind("stove"), "grab");
+    g.use(g.at(3, 0), "grab");
+    g.sim.chefs[0].x = -50;
+    g.sim.startChaos("thief");
+    g.waitFor(() => g.sim.thief.state === "none", 40);
+    expect(g.at(3, 0).item).toMatchObject({ kind: "ware", ware: "pan", contents: [{ ing: "egg", state: "cooked" }] });
+    expect(g.sim.thief.loot).toBeNull();
+  });
+
+  it("đặt chảo xuống sàn rồi nhặt lên lại", () => {
+    const g = friedEgg();
+    g.use(g.kind("stove"), "grab");
+    // Quay lưng lại dãy bếp, bước ra giữa sàn (trước mặt không có trạm nào) rồi đặt xuống.
+    for (let i = 0; i < 13; i++) g.tick([{ ...EMPTY_INPUT, mz: 1 }]);
+    for (let i = 0; i < 10; i++) g.tick();
+    expect(g.sim.chefs[0].target).toBeNull();
+    g.tick([{ ...EMPTY_INPUT, grab: true }]);
+    expect(g.sim.chefs[0].held).toBeNull();
+    expect(g.sim.floor).toHaveLength(1);
+    expect(g.sim.floor[0].item).toMatchObject({ kind: "ware", ware: "pan" });
+    for (let i = 0; i < 8; i++) g.tick();
+    expect(g.sim.chefs[0].promptGrab).toBe("Nhặt");
+    g.tick([{ ...EMPTY_INPUT, grab: true }]);
+    expect(g.sim.chefs[0].held).toMatchObject({ kind: "ware", ware: "pan", cookState: "done" });
   });
 });
 

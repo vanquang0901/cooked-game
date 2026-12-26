@@ -9,7 +9,7 @@ import { RECIPES } from "../data/recipes";
 import { starsOf } from "../progress";
 import { SKINS } from "../render/characters";
 import { recordKey, useHud, type Mode } from "../store";
-import { Art, Btn, Coin, Controls, LockIcon, SoundButton, Star, Stars, prepSteps, useGame, workHint } from "./bits";
+import { Art, Btn, Coin, Controls, LockIcon, SoundButton, Star, Stars, grabHint, prepSteps, useGame, workHint } from "./bits";
 import s from "./chaos.module.css";
 
 const MODE_LABEL: Record<Mode, string> = { solo: "1 người", duo: "2 người chung máy", online: "2 người online" };
@@ -605,7 +605,7 @@ export function LevelIntro() {
           </div>
         )}
 
-        <Controls mode={mode} work={workHint(tools)} />
+        <Controls mode={mode} work={workHint(tools)} grab={grabHint(tools)} />
 
         {guest ? (
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -641,7 +641,9 @@ export function PauseMenu() {
   const game = useGame();
   const mode = useHud((h) => h.mode);
   const net = useHud((h) => h.net);
-  const work = workHint(levelTools(LEVELS[useHud((h) => h.levelIndex)]));
+  const tools = levelTools(LEVELS[useHud((h) => h.levelIndex)]);
+  const work = workHint(tools);
+  const grab = grabHint(tools);
   const online = mode === "online" && net.status === "open";
   const card = `${s.paper} ${s.card} flex max-h-full w-full max-w-[560px] flex-col gap-4 overflow-y-auto p-6`;
   const note = "m-0 rounded-2xl bg-[#fff3dc] px-4 py-3 text-center text-[16px] font-bold leading-snug";
@@ -688,7 +690,7 @@ export function PauseMenu() {
               {net.waiting ? "Đang chờ tín hiệu từ chủ phòng..." : net.pausedBy === 0 ? "Chủ phòng đang tạm dừng. Chờ chủ phòng bấm chơi tiếp nhé." : "Chờ chủ phòng cho chơi tiếp..."}
             </p>
           )}
-          <Controls mode={mode} work={work} />
+          <Controls mode={mode} work={work} grab={grab} />
           <div className="flex flex-col gap-3">
             {mine && (
               <Btn tone="primary" className="text-[24px]" onClick={() => game.resume()} autoFocus>
@@ -713,7 +715,7 @@ export function PauseMenu() {
             Bạn chơi vừa xin tạm dừng.
           </p>
         )}
-        <Controls mode={mode} work={work} />
+        <Controls mode={mode} work={work} grab={grab} />
         <div className="flex flex-col gap-3">
           <Btn tone="primary" className="text-[24px]" onClick={() => game.resume()} autoFocus>
             Tiếp tục

@@ -33,7 +33,7 @@ export const LANDS: LandDef[] = [
     tagline: "Cơm tấm, phở, bánh mì: quán vỉa hè nơi mọi thứ bắt đầu.",
     tool: "pan",
     method: "Rán chảo, nấu nồi",
-    how: "Thái trên thớt, rán trên chảo, nấu trong nồi. Chín rồi mà để quên là cháy.",
+    how: "Thái trên thớt, rán trên chảo, nấu trong nồi. Chín rồi thì cầm đĩa tới múc hoặc nhấc cả nồi đi; để quên trên bếp là cháy.",
     dish: "comtam",
     color: "#ee5a3a",
     scene: ["#bfe6f5", "#9fd07f", "#a9d389"],

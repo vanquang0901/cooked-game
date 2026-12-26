@@ -10,7 +10,7 @@
  * `Sim` từ cùng một màn nên đã có sẵn.
  */
 import { CHAOS_INFO } from "../data/levels";
-import { ING_IDS } from "../data/ingredients";
+import { ING_IDS, WARE_IDS } from "../data/ingredients";
 import { RECIPES } from "../data/recipes";
 import type { Sim } from "../sim/world";
 import type { ChaosId, Chef, CookState, IngState, Item, Portion, RecipeId, Station, TargetRef, ThiefState } from "../types";
@@ -22,12 +22,15 @@ const THIEF_STATES: ThiefState[] = ["none", "in", "grab", "out"];
 const RECIPE_IDS = Object.keys(RECIPES) as RecipeId[];
 const CHAOS_IDS = Object.keys(CHAOS_INFO) as ChaosId[];
 
-/** Món đồ: [0, id, mã nguyên liệu, tiến độ thái] | [1, id, ...mã các phần trên đĩa] | [2, id, số đĩa bẩn]. */
+/**
+ * Món đồ: [0, id, mã nguyên liệu, tiến độ thái] | [1, id, ...mã các phần trên đĩa] | [2, id, số đĩa bẩn]
+ * | [3, id, loại nồi/chảo, trạng thái nấu, giây đã nấu, ...mã thứ trong nồi] (nồi/chảo đã nhấc khỏi bếp).
+ */
 export type ItemWire = number[];
 /** [x, z, vx, vz, hướng, món đang cầm, lướt còn, hồi lướt, trạm đang làm, mục tiêu, gợi ý Lấy, gợi ý Làm, nhịp nảy]. */
 export type ChefWire = [number, number, number, number, number, ItemWire | 0, number, number, number, number, string | 0, string | 0, number];
-/** [id, món trên mặt bàn, trạng thái nấu, giây đã nấu, đĩa bẩn, tiến độ rửa, đĩa sạch, ...mã thứ trong nồi]. */
-export type StationWire = [number, ItemWire | 0, number, number, number, number, number, ...number[]];
+/** [id, món trên mặt bàn, trạng thái nấu, giây đã nấu, đĩa bẩn, tiến độ rửa, đĩa sạch, 1 nếu nồi đã bị nhấc đi, ...mã thứ trong nồi]. */
+export type StationWire = [number, ItemWire | 0, number, number, number, number, number, number, ...number[]];
 /** [món, x, z]. */
 export type FloorWire = [ItemWire, number, number];
 /** [món, x, z, vx, vz, đã bay, tầm bay, người ném]. */
@@ -80,6 +83,8 @@ function encodeItem(it: Item): ItemWire {
       return [1, it.id, ...it.contents.map(portionCode)];
     case "dirty":
       return [2, it.id, it.count];
+    case "ware":
+      return [3, it.id, WARE_IDS.indexOf(it.ware), COOK_STATES.indexOf(it.cookState), r2(it.cook), ...it.contents.map(portionCode)];
   }
 }
 
@@ -95,6 +100,8 @@ function decodeItem(w: ItemWire): Item {
       return { id, kind: "plate", contents: w.slice(2).map(portionOf) };
     case 2:
       return { id, kind: "dirty", count: Number(w[2]) || 0 };
+    case 3:
+      return { id, kind: "ware", ware: pick(WARE_IDS, w[2], "nồi chảo"), cookState: pick(COOK_STATES, w[3], "trạng thái nấu"), cook: Number(w[4]) || 0, contents: w.slice(5).map(portionOf) };
     default:
       throw new Error(`loại món lạ: ${w[0]}`);
   }
@@ -127,7 +134,7 @@ function encodeChef(c: Chef): ChefWire {
 }
 
 function stationBusy(s: Station) {
-  return s.item !== null || s.contents.length > 0 || s.cookState !== "idle" || s.cook > 0 || s.dirty > 0 || s.wash > 0 || s.clean > 0;
+  return s.bare || s.item !== null || s.contents.length > 0 || s.cookState !== "idle" || s.cook > 0 || s.dirty > 0 || s.wash > 0 || s.clean > 0;
 }
 
 export function encodeSnapshot(sim: Sim): Snapshot {
@@ -144,7 +151,7 @@ export function encodeSnapshot(sim: Sim): Snapshot {
     ch: sim.chefs.map(encodeChef),
     sn: sim.stations
       .filter(stationBusy)
-      .map((s): StationWire => [s.id, itemOrZero(s.item), COOK_STATES.indexOf(s.cookState), r2(s.cook), s.dirty, r3(s.wash), s.clean, ...s.contents.map(portionCode)]),
+      .map((s): StationWire => [s.id, itemOrZero(s.item), COOK_STATES.indexOf(s.cookState), r2(s.cook), s.dirty, r3(s.wash), s.clean, s.bare ? 1 : 0, ...s.contents.map(portionCode)]),
     fl: sim.floor.map((f): FloorWire => [encodeItem(f.item), r3(f.x), r3(f.z)]),
     sh: sim.shots.map((p): ShotWire => [encodeItem(p.item), r3(p.x), r3(p.z), r2(p.vx), r2(p.vz), r3(p.dist), p.range, p.by]),
     or: sim.orders.map((o): OrderWire => [o.id, RECIPE_IDS.indexOf(o.recipe), r2(o.t), r2(o.total), o.vip ? 1 : 0]),
@@ -172,7 +179,7 @@ export function applySnapshot(sim: Sim, snap: Snapshot) {
   const stations = snap.sn.map((w) => {
     const station = sim.stations[w[0]];
     if (!station) throw new Error(`trạm lạ: ${w[0]}`);
-    return { station, w, item: itemOrNull(w[1]), cookState: pick(COOK_STATES, w[2], "trạng thái nấu"), contents: (w.slice(7) as number[]).map(portionOf) };
+    return { station, w, item: itemOrNull(w[1]), cookState: pick(COOK_STATES, w[2], "trạng thái nấu"), contents: (w.slice(8) as number[]).map(portionOf) };
   });
   const floor = snap.fl.map((w) => {
     const item = decodeItem(w[0]);
@@ -218,6 +225,7 @@ export function applySnapshot(sim: Sim, snap: Snapshot) {
     s.dirty = w[4];
     s.wash = w[5];
     s.clean = w[6];
+    s.bare = w[7] === 1;
     s.contents = contents;
   }
   for (const s of sim.stations) {
@@ -228,6 +236,7 @@ export function applySnapshot(sim: Sim, snap: Snapshot) {
     s.dirty = 0;
     s.wash = 0;
     s.clean = 0;
+    s.bare = false;
     if (s.contents.length) s.contents = [];
   }
 

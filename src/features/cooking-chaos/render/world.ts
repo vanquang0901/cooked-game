@@ -172,6 +172,7 @@ export function buildWorld(sim: Sim): World {
   const wall = theme ? new THREE.Color(theme.wall).multiplyScalar(1 - 0.1 * mood.night).getHex() : mood.wall;
   const waterCss = `#${new THREE.Color(theme?.water ?? 0x5fb3c8).multiplyScalar(1 - 0.25 * mood.night).getHexString()}`;
   const isGap = (c: number, r: number) => sim.grid[r * W + c] === TILE_VOID;
+  const gap = sim.level.gap ?? theme?.gap;
 
   // ----------------------------------------------------------- nền và sàn
   const pave = canvasTexture(128, 128, (ctx) => {
@@ -204,7 +205,7 @@ export function buildWorld(sim: Sim): World {
       for (let c = 0; c < W; c++) {
         if (theme && isGap(c, r)) {
           // Ô trống giữa bếp: mặt nước gợn sóng hoặc nền đá sẫm, nhìn là biết không đi qua được.
-          const water = theme.gap === "water";
+          const water = gap === "water";
           ctx.fillStyle = water ? waterCss : "#5f5a55";
           ctx.fillRect(c * tile, r * tile, tile, tile);
           ctx.strokeStyle = water ? "rgba(255,255,255,0.4)" : "rgba(0,0,0,0.25)";
@@ -383,7 +384,7 @@ export function buildWorld(sim: Sim): World {
       fixed.add(at(box(90, 0.03, 0.14, 0xffffff, 0.01), W / 2, 0.005, -1.75));
     }
     // Đá tảng chắn lối ở những ô trống giữa bếp.
-    if (theme.gap === "rock") {
+    if (gap === "rock") {
       for (let r = 0; r < H; r++) {
         for (let c = 0; c < W; c++) {
           if (!isGap(c, r)) continue;

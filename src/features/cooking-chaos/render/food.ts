@@ -1,10 +1,11 @@
 import * as THREE from "three";
 import { RECIPES, matchRecipe } from "../data/recipes";
-import type { IngId, IngState, Item, Portion, RecipeId } from "../types";
+import type { IngId, IngState, Item, Portion, RecipeId, WareItem } from "../types";
 import { buildLandDish } from "./dishes-lands";
 import { buildLandIng } from "./food-lands";
 import { PALETTE, at, ball, box, capsule, cone, cyl, dome, group, hash, torus } from "./kit";
 import { bowlBase, plateBase } from "./tableware";
+import { LIQUID_BURNT, VESSELS, buildVessel } from "./vessels";
 
 /**
  * Model món ăn và nguyên liệu, dựng hoàn toàn bằng khối cơ bản.
@@ -411,7 +412,30 @@ export function itemKey(item: Item): string {
       return `p:${item.contents.map((p) => `${p.ing}.${p.state}`).join(",")}`;
     case "dirty":
       return `d:${Math.min(item.count, 6)}`;
+    case "ware":
+      return `w:${item.ware}:${item.contents.map((p) => `${p.ing}.${p.state}`).join(",")}`;
   }
+}
+
+/** Nồi/chảo đã nhấc khỏi bếp, kèm đồ đang nằm bên trong. Gốc hình ở đáy nồi. */
+function buildWare(item: WareItem): THREE.Group {
+  const look = VESSELS[item.ware];
+  const body = buildVessel(item.ware);
+  if (!look || !body) return group();
+  const n = item.contents.length;
+  if (look.liquid) {
+    const color = item.cookState === "burnt" ? LIQUID_BURNT : n > 0 ? look.liquid.full : look.liquid.empty;
+    body.add(at(cyl(look.liquid.r, look.liquid.r, 0.02, color, 24), 0, look.liquid.y + 0.01, 0));
+  }
+  item.contents.forEach((p, i) => {
+    const m = buildIng(p.ing, p.state);
+    const a = (i / Math.max(1, n)) * Math.PI * 2 + 0.6;
+    const r = n > 1 ? look.spread : 0;
+    m.scale.setScalar(n > 1 ? look.many : look.one);
+    body.add(at(m, Math.cos(a) * r, look.y, Math.sin(a) * r, 0, i * 1.3, 0));
+  });
+  body.position.y = -look.base;
+  return group(body);
 }
 
 export function buildItem(item: Item): THREE.Group {
@@ -422,5 +446,7 @@ export function buildItem(item: Item): THREE.Group {
       return buildPlate(item.contents);
     case "dirty":
       return buildDirtyStack(item.count);
+    case "ware":
+      return buildWare(item);
   }
 }

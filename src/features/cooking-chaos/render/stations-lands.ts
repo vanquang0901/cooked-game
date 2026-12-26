@@ -1,8 +1,9 @@
 import * as THREE from "three";
 import type { PrepKind, WareKind } from "../types";
-import { PALETTE, at, ball, box, cone, cyl, group, hash, mat, torus } from "./kit";
+import { PALETTE, at, ball, box, cone, cyl, group, hash, mat, shadows, torus } from "./kit";
 import { clayStoveBody, counterBody, drawerFront, makeFire, stoveBody } from "./station-parts";
 import type { StationView, WareLook } from "./stations";
+import { buildVessel } from "./vessels";
 
 /**
  * Model dụng cụ nấu và trạm sơ chế của chín vùng đất mới.
@@ -56,12 +57,10 @@ function grate(w: number, d: number, y: number, bars: number) {
 export function buildLandWare(ware: WareKind, fixed: THREE.Group, live: THREE.Group, view: StationView): boolean {
   switch (ware) {
     case "claypot": {
+      view.vessel = shadows(buildVessel("claypot")!);
+      live.add(view.vessel);
       fixed.add(
         clayStoveBody(),
-        at(cyl(0.31, 0.22, 0.25, 0x8a4f2e, 22), 0, 1.035, 0),
-        at(torus(0.305, 0.024, 0x6e3c22, Math.PI * 2, 26), 0, 1.16, 0, Math.PI / 2),
-        at(box(0.1, 0.05, 0.14, 0x6e3c22, 0.02), -0.36, 1.1, 0),
-        at(box(0.1, 0.05, 0.14, 0x6e3c22, 0.02), 0.36, 1.1, 0),
         // Cái nắp nồi dựng nghiêng bên bếp.
         at(group(cyl(0.2, 0.26, 0.05, 0x8a4f2e, 18), at(ball(0.045, 0x6e3c22, 1, 0.8, 1, 8), 0, 0.045, 0)), 0.32, 0.95, -0.34, 0.5, 0, -0.3),
       );
@@ -175,12 +174,10 @@ export function buildLandWare(ware: WareKind, fixed: THREE.Group, live: THREE.Gr
     }
 
     case "fryer": {
+      view.vessel = shadows(buildVessel("fryer")!);
+      live.add(view.vessel);
       fixed.add(
         stoveBody(),
-        at(cyl(0.39, 0.2, 0.2, 0x2f3238, 26), 0, 1.01, 0),
-        at(torus(0.385, 0.018, 0x4a4f59, Math.PI * 2, 28), 0, 1.11, 0, Math.PI / 2),
-        at(box(0.1, 0.04, 0.14, 0x23252a, 0.016), -0.44, 1.09, 0),
-        at(box(0.1, 0.04, 0.14, 0x23252a, 0.016), 0.44, 1.09, 0),
         // Vỉ gác ráo dầu sau chảo và đôi đũa dài.
         at(torus(0.16, 0.01, PALETTE.steel, Math.PI, 14), 0, 1.11, -0.32, -0.4, 0, 0),
         at(cyl(0.008, 0.008, 0.5, 0xe6c48f, 5), 0.3, 1.14, 0.2, Math.PI / 2, 0.5, 0),

@@ -99,8 +99,9 @@ export class Bot {
 
   // ---------------------------------------------------------------- quyết định
 
+  /** Những bếp đang nấu được: bếp đã bị nhấc nồi đi thì không tính. */
   private stoves() {
-    return this.sim.stations.filter((s) => s.kind === "stove" && s.ware && this.reachable.has(s.id));
+    return this.sim.stations.filter((s) => s.kind === "stove" && s.ware && !s.bare && this.reachable.has(s.id));
   }
 
   private nearest(list: Station[]): Station | null {
@@ -178,7 +179,13 @@ export class Bot {
     if (held?.kind === "dirty") return this.grab(this.kind("sink"));
     if (held?.kind === "ing" && held.state === "burnt") return this.grab(trash);
 
-    // Đang dọn một bếp có đồ thừa: lấy ra từng món rồi bỏ rác.
+    // Đang bưng nồi/chảo (vừa nhấc khỏi bếp để dọn đồ thừa): đổ bỏ rồi trả nó về đúng bếp.
+    if (held?.kind === "ware") {
+      if (held.contents.length > 0) return this.grab(trash);
+      return this.grab(this.nearest(sim.stations.filter((s) => s.kind === "stove" && s.bare && s.ware === held.ware)));
+    }
+
+    // Đang dọn một bếp có đồ thừa: nồi chảo thì nhấc cả cái đi đổ, bếp khác thì lấy ra từng món rồi bỏ rác.
     if (this.purge >= 0) {
       const s = sim.stations[this.purge];
       if (held?.kind === "ing") return this.grab(trash);
