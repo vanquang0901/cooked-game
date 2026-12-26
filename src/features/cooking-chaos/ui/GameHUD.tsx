@@ -159,6 +159,35 @@ export function ChaosBanner() {
   );
 }
 
+/** Chơi online: độ trễ hiện tại, và lời báo khi tín hiệu của một trong hai máy có vấn đề. */
+function NetStatus() {
+  const online = useHud((h) => h.mode === "online" && h.net.status === "open");
+  const rtt = useHud((h) => h.net.rtt);
+  const linkDown = useHud((h) => h.net.linkDown);
+  const waiting = useHud((h) => h.net.waiting);
+  const alone = useHud((h) => h.net.role === "host" && !h.net.peer);
+  const paused = useHud((h) => h.screen === "paused");
+  if (!online) return null;
+  const trouble = linkDown ? "Mạng của bạn đang chập chờn, đang nối lại..." : waiting && !paused ? "Đang chờ tín hiệu từ chủ phòng..." : null;
+  const color = rtt === null ? "#b9a88c" : rtt < 150 ? "#5bb85d" : rtt < 300 ? "#ff9f43" : "#ee5a3a";
+  return (
+    <>
+      {trouble && (
+        <div className={`${s.pill} ${s.pulse} absolute left-1/2 top-[132px] -translate-x-1/2 px-4 py-2 text-[15px]`} role="status">
+          {trouble}
+        </div>
+      )}
+      <div
+        className={`${s.pill} absolute bottom-[68px] right-3 gap-1.5 px-2.5 py-1 text-[12px] tabular-nums`}
+        aria-label={alone ? "Đang chơi một mình" : rtt === null ? "Đang đo độ trễ" : `Độ trễ ${rtt} mili giây`}
+      >
+        <i className="block h-2.5 w-2.5 rounded-full" style={{ background: alone ? "#b9a88c" : color }} />
+        {alone ? "một mình" : rtt === null ? "online" : `${rtt} ms`}
+      </div>
+    </>
+  );
+}
+
 function HudButtons() {
   const game = useGame();
   return (
@@ -192,6 +221,7 @@ export function GameHUD() {
       <ScoreDisplay />
       <PlateCounter />
       <ChaosBanner />
+      <NetStatus />
       <HudButtons />
     </div>
   );
