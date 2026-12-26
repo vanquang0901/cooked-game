@@ -5,9 +5,9 @@ import type { Chef, Item, SimEvent } from "../types";
 import { CharAnim, PLAYER_COLORS, SKINS, buildCharacter, customerSkin, type Pose, type Rig } from "./characters";
 import { buildDish, buildIng, buildItem, itemKey } from "./food";
 import type { IconSet } from "./icons";
-import { canvasTexture, shadows } from "./kit";
+import { at, ball, canvasTexture, group, shadows } from "./kit";
 import { Particles } from "./particles";
-import type { StationView } from "./stations";
+import { seatStation, stationRot, type StationView } from "./stations";
 import { VESSELS } from "./vessels";
 import { buildWorld, type Seat, type World } from "./world";
 
@@ -35,7 +35,14 @@ interface ChefView {
   light: THREE.PointLight;
   pulse: number;
   frame: THREE.Mesh;
+  /** Ba ngôi sao quay trên đầu lúc chóng mặt. */
+  stars: THREE.Group;
 }
+
+/** Thời gian một trạm trên mâm xoay nhảy sang ô mới (giây). */
+const HOP_TIME = 0.5;
+/** Mâm xoay rung báo trước ngần này giây (khớp với thời gian báo trước của luật chơi). */
+const SPIN_WARN = 2.5;
 
 interface Customer {
   rig: Rig;
@@ -44,6 +51,12 @@ interface Customer {
   cheer: number;
   dish: THREE.Object3D | null;
   dishT: number;
+}
+
+/** Cho một texture lặp lại theo từng ô gạch. */
+function tiled(tex: THREE.Texture) {
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  return tex;
 }
 
 function lerpAngle(a: number, b: number, t: number) {
@@ -69,6 +82,14 @@ export class Stage {
   private thiefAnim = new CharAnim();
   private thiefMark: THREE.Sprite | null = null;
   private alertTex: THREE.Texture | null = null;
+  /** Lớp phủ mảng sàn ngập/đóng băng, vũng nước quanh ống vỡ và biển "hết hàng". */
+  private zoneMesh: THREE.Mesh | null = null;
+  private zoneKey = "";
+  private leakMesh: THREE.Mesh | null = null;
+  private soldMark: THREE.Sprite | null = null;
+  private waterTex: THREE.Texture | null = null;
+  private iceTex: THREE.Texture | null = null;
+  private soldTex: THREE.Texture | null = null;
   private customers: Customer[] = [];
   private items = new Map<number, ItemView>();
   private bars = new Map<number, Bar>();
@@ -98,6 +119,8 @@ export class Stage {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.NoToneMapping;
+    // Vũng nước tràn được cắt gọn trong khuôn bếp bằng mặt phẳng cắt riêng của material.
+    this.renderer.localClippingEnabled = true;
     this.scene.add(this.dynamic);
     this.scene.add(this.fx.mesh);
   }
@@ -129,8 +152,16 @@ export class Stage {
       frame.visible = false;
       frame.renderOrder = 3;
       this.dynamic.add(frame);
-      this.chefs.push({ rig, anim: new CharAnim(), light, pulse: chef.pulse, frame });
+      const stars = group();
+      for (let k = 0; k < 3; k++) {
+        const a = (k / 3) * Math.PI * 2;
+        stars.add(at(ball(0.075, k === 1 ? 0xfff2a8 : 0xffd447, 1, 1, 1, 8), Math.cos(a) * 0.34, k * 0.03, Math.sin(a) * 0.34));
+      }
+      stars.visible = false;
+      this.dynamic.add(stars);
+      this.chefs.push({ rig, anim: new CharAnim(), light, pulse: chef.pulse, frame, stars });
     });
+    this.buildHazards(sim);
 
     const thief = buildCharacter(SKINS.raccoon, { sack: true });
     thief.root.visible = false;
@@ -196,6 +227,10 @@ export class Stage {
     this.bars.clear();
     this.thiefRig = null;
     this.thiefMark = null;
+    this.zoneMesh = null;
+    this.zoneKey = "";
+    this.leakMesh = null;
+    this.soldMark = null;
     this.fx.clear();
     this.dark = 0;
     this.shake = 0;
@@ -358,9 +393,25 @@ export class Stage {
           this.sparkle(e.x, 1.2, e.z, 0xffe14a, 16);
           this.shake = Math.max(this.shake, 0.3);
           break;
-        case "chaosStart":
+        case "chaosStart": {
           this.shake = Math.max(this.shake, 0.45);
+          const spot = sim.chaos && sim.chaos.at >= 0 ? world.stations[sim.chaos.at] : null;
+          if (spot && e.id === "pipe") this.fx.puff({ x: spot.x, y: 1.1, z: spot.z, color: 0x9fe3ff, count: 22, speed: 2.6, up: 3.2, gravity: 8, size: 0.06, life: 0.9 });
+          if (spot && e.id === "shortage") this.fx.puff({ x: spot.x, y: 1.1, z: spot.z, color: 0xcbb38a, count: 10, speed: 1.2, up: 1.4, size: 0.07, life: 0.6 });
           break;
+        }
+        case "spin":
+          this.shake = Math.max(this.shake, 0.3);
+          break;
+        case "zoneOn":
+          this.shake = Math.max(this.shake, 0.22);
+          break;
+        case "pipeFixed": {
+          const v = world.stations[e.station];
+          this.sparkle(v.x, 1.4, v.z, 0x9fe3ff, 16);
+          this.chefs[e.chef]?.anim.bounce();
+          break;
+        }
         case "plateReturn": {
           const s = sim.stations[e.station];
           this.fx.puff({ x: s.c + 0.5, y: 1.15, z: s.r + 0.5, color: 0xcbb38a, count: 4, speed: 0.8, up: 0.8, size: 0.05, life: 0.4 });
@@ -385,6 +436,7 @@ export class Stage {
       this.syncStations(sim, dt);
       this.syncLoose(sim, dt);
       this.syncThief(sim, dt);
+      this.syncHazards(sim, dt);
       for (const [id, v] of this.items) {
         if (v.seen) continue;
         this.dynamic.remove(v.obj);
@@ -402,7 +454,7 @@ export class Stage {
     this.renderer.render(this.scene, this.camera);
   }
 
-  private showItem(item: Item, x: number, y: number, z: number, rotY: number, dt: number, snap = false, scale = 1) {
+  private showItem(item: Item, x: number, y: number, z: number, rotY: number, dt: number, snap = false, scale = 1, rate = 26) {
     let v = this.items.get(item.id);
     if (!v) {
       v = { obj: new THREE.Group(), key: "", pop: 0, placed: false, seen: true };
@@ -421,7 +473,7 @@ export class Stage {
       v.obj.position.set(x, y, z);
       v.placed = true;
     } else {
-      const k = 1 - Math.exp(-26 * dt);
+      const k = 1 - Math.exp(-rate * dt);
       v.obj.position.x += (x - v.obj.position.x) * k;
       v.obj.position.y += (y - v.obj.position.y) * k;
       v.obj.position.z += (z - v.obj.position.z) * k;
@@ -465,6 +517,11 @@ export class Stage {
         }
       }
       v.light.intensity = 10 * this.dark;
+      v.stars.visible = sim.mods.dizzy && !idle;
+      if (v.stars.visible) {
+        v.stars.position.set(root.position.x, 1.6 + Math.sin(this.time * 5) * 0.03, root.position.z);
+        v.stars.rotation.y = this.time * 7 + i;
+      }
 
       // Khung chọn: cho biết phím bấm sẽ tác động lên trạm nào.
       const t = chef.target;
@@ -473,7 +530,8 @@ export class Stage {
         const pulse = 1 + Math.sin(this.time * 7) * 0.035;
         if (t.type === "station") {
           const s = sim.stations[t.id];
-          v.frame.position.set(s.c + 0.5, s.kind === "trash" ? 0.02 : 0.912, s.r + 0.5);
+          const sv = this.world?.stations[t.id];
+          v.frame.position.set(sv?.x ?? s.c + 0.5, (s.kind === "trash" ? 0.02 : 0.912) + (sv?.lift ?? 0), sv?.z ?? s.r + 0.5);
           v.frame.scale.setScalar(pulse * 1.12);
         } else {
           const f = sim.floor.find((x) => x.id === t.id);
@@ -572,14 +630,24 @@ export class Stage {
 
     for (const v of world.stations) {
       const s = v.station;
-      const x = s.c + 0.5;
-      const z = s.r + 0.5;
+      if (v.move) this.syncSeat(v, sim, dt);
+      const x = v.x;
+      const z = v.z;
 
       if (s.item) {
-        this.showItem(s.item, v.itemX, v.top, v.itemZ, v.live.rotation.y + (s.item.kind === "ing" ? 0.4 : 0), dt);
+        // Trên băng chuyền món đồ trượt thong thả sang ô kế chứ không nhảy phắt một cái.
+        this.showItem(s.item, v.itemX, v.top + v.lift, v.itemZ, v.live.rotation.y + (s.item.kind === "ing" ? 0.4 : 0), dt, false, 1, s.kind === "belt" ? 5 : 26);
       }
 
       switch (s.kind) {
+        case "belt":
+          for (const a of v.arrows) {
+            const p = (((a.userData.phase as number) + this.time / 1.5) % 1) - 0.5;
+            a.position.z = p;
+            // Mũi tên thu nhỏ dần ở hai mép để không thò ra ngoài ô.
+            a.scale.setScalar(Math.max(0.01, Math.min(1, (0.5 - Math.abs(p)) / 0.12)));
+          }
+          break;
         case "board":
         case "grinder":
         case "mortar": {
@@ -602,8 +670,19 @@ export class Stage {
           v.sinkPlates.forEach((p, i) => (p.visible = i < s.dirty));
           if (v.water) v.water.position.y = 0.845 + Math.sin(this.time * 3) * 0.006;
           const b = this.bars.get(s.id);
-          if (s.dirty > 0 && s.wash > 0) this.setBar(this.bar(s.id, x, 1.75, z), s.wash, 0x6ec1e4);
-          else if (b) this.setBar(b, 0, 0x6ec1e4, false);
+          const pipe = sim.chaos?.id === "pipe" && sim.chaos.at === s.id ? sim.chaos : null;
+          if (pipe) {
+            // Ống vỡ: nước phun thành tia, thanh vàng là tiến độ sửa.
+            const bar = this.bar(s.id, x, 1.9, z);
+            this.setBar(bar, pipe.fix, 0xffd447, pipe.fix > 0);
+            this.setBubble(bar, ["ui:wrench"]);
+            if (bar.bubble) bar.bubble.position.x = Math.sin(this.time * 30) * 0.015;
+            if (steam) this.fx.puff({ x, y: 1.2, z, color: 0x9fe3ff, count: 3, speed: 1.7, up: 2.8, gravity: 8, size: 0.05, life: 0.75, spread: 0.1 });
+          } else {
+            if (b) this.setBubble(b, []);
+            if (s.dirty > 0 && s.wash > 0) this.setBar(this.bar(s.id, x, 1.75, z), s.wash, 0x6ec1e4);
+            else if (b) this.setBar(b, 0, 0x6ec1e4, false);
+          }
           break;
         }
         case "rack":
@@ -624,8 +703,8 @@ export class Stage {
 
   private syncStove(v: StationView, sim: Sim, dt: number, steam: boolean, bigfire: boolean) {
     const s = v.station;
-    const x = s.c + 0.5;
-    const z = s.r + 0.5;
+    const x = v.x;
+    const z = v.z;
     const ware = WARES[s.ware!];
     const look = v.look!;
     // Nồi/chảo đã bị nhấc đi: chỉ còn mặt bếp trơ trọi, tắt lửa.
@@ -745,6 +824,168 @@ export class Stage {
     }
   }
 
+  /** Trạm trên mâm xoay: rung lên báo trước, rồi nhảy vòng cung sang ô mới khi luật chơi đổi chỗ nó. */
+  private syncSeat(v: StationView, sim: Sim, dt: number) {
+    const s = v.station;
+    const m = v.move!;
+    const tx = s.c + 0.5;
+    const tz = s.r + 0.5;
+    const rot = stationRot(s);
+    if (m.c !== s.c || m.r !== s.r) {
+      m.c = s.c;
+      m.r = s.r;
+      m.fromX = v.x;
+      m.fromZ = v.z;
+      m.fromRot = v.live.rotation.y;
+      m.t = 0;
+    }
+    if (m.t < 1) {
+      m.t = Math.min(1, m.t + dt / HOP_TIME);
+      const e = m.t * m.t * (3 - 2 * m.t);
+      seatStation(v, m.fromX + (tx - m.fromX) * e, m.fromZ + (tz - m.fromZ) * e, lerpAngle(m.fromRot, rot, e), Math.sin(m.t * Math.PI) * 0.6);
+      if (m.t >= 1) this.fx.puff({ x: tx, y: 0.1, z: tz, color: 0xe9dcc4, count: 8, speed: 1.6, up: 0.6, size: 0.08, life: 0.45, spread: 0.3 });
+      return;
+    }
+    const warn = sim.spin.t < SPIN_WARN && !sim.over;
+    if (warn) seatStation(v, tx, tz, rot + Math.sin(this.time * 34 + s.id) * 0.035, Math.abs(Math.sin(this.time * 11 + s.id)) * 0.05);
+    else if (v.lift !== 0 || v.live.rotation.y !== rot) seatStation(v, tx, tz, rot, 0);
+  }
+
+  /** Dựng sẵn (ẩn) các lớp phủ: mảng sàn ngập/đóng băng, vũng nước ống vỡ, biển "hết hàng". */
+  private buildHazards(sim: Sim) {
+    this.waterTex ??= tiled(canvasTexture(128, 128, (ctx) => {
+      ctx.fillStyle = "#4aa8e8";
+      ctx.fillRect(0, 0, 128, 128);
+      ctx.strokeStyle = "rgba(255,255,255,0.55)";
+      ctx.lineWidth = 5;
+      ctx.lineCap = "round";
+      for (const [x, y] of [[14, 30], [70, 18], [40, 72], [92, 88], [8, 108]]) {
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.quadraticCurveTo(x + 12, y - 9, x + 24, y);
+        ctx.stroke();
+      }
+    }));
+    this.iceTex ??= tiled(canvasTexture(128, 128, (ctx) => {
+      ctx.fillStyle = "#d4f1ff";
+      ctx.fillRect(0, 0, 128, 128);
+      ctx.strokeStyle = "rgba(255,255,255,0.95)";
+      ctx.lineWidth = 7;
+      ctx.lineCap = "round";
+      for (const [x, y, l] of [[18, 26, 34], [70, 60, 26], [30, 96, 22], [96, 20, 16]]) {
+        ctx.beginPath();
+        ctx.moveTo(x, y + l);
+        ctx.lineTo(x + l, y);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = "rgba(90,160,205,0.55)";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(0, 50);
+      ctx.lineTo(34, 62);
+      ctx.lineTo(52, 44);
+      ctx.lineTo(88, 104);
+      ctx.lineTo(128, 96);
+      ctx.moveTo(52, 44);
+      ctx.lineTo(60, 0);
+      ctx.stroke();
+    }));
+    this.soldTex ??= canvasTexture(192, 112, (ctx) => {
+      ctx.fillStyle = "#fffaf0";
+      ctx.strokeStyle = "#d8432b";
+      ctx.lineWidth = 12;
+      ctx.beginPath();
+      ctx.roundRect(8, 8, 176, 96, 22);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#d8432b";
+      ctx.font = "900 62px 'Arial Rounded MT Bold', 'Helvetica Neue', sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("HẾT", 96, 60);
+    });
+
+    const flat = (geo: THREE.BufferGeometry, mat: THREE.Material, order: number) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.rotation.x = -Math.PI / 2;
+      m.renderOrder = order;
+      m.visible = false;
+      this.dynamic.add(m);
+      return m;
+    };
+    this.zoneMesh = flat(new THREE.PlaneGeometry(1, 1), new THREE.MeshLambertMaterial({ map: this.waterTex, transparent: true, opacity: 0.5, depthWrite: false }), 1);
+    // Vũng nước tràn chỉ vẽ trong khuôn bếp, không tràn ra vỉa hè.
+    const { W, H } = sim;
+    const walls = [new THREE.Plane(new THREE.Vector3(1, 0, 0), 0), new THREE.Plane(new THREE.Vector3(-1, 0, 0), W), new THREE.Plane(new THREE.Vector3(0, 0, 1), 0), new THREE.Plane(new THREE.Vector3(0, 0, -1), H)];
+    this.leakMesh = flat(new THREE.CircleGeometry(1, 40), new THREE.MeshLambertMaterial({ color: 0x4aa8e8, transparent: true, opacity: 0.55, depthWrite: false, clippingPlanes: walls }), 2);
+    const sold = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.soldTex, depthTest: false, transparent: true }));
+    sold.renderOrder = 23;
+    sold.visible = false;
+    this.dynamic.add(sold);
+    this.soldMark = sold;
+  }
+
+  private syncHazards(sim: Sim, dt: number) {
+    const zm = this.zoneMesh;
+    const zn = sim.zone;
+    if (zm) {
+      zm.visible = zn !== null;
+      if (zn) {
+        const w = zn.c1 - zn.c0 + 1;
+        const h = zn.r1 - zn.r0 + 1;
+        const ice = zn.effect === "ice";
+        const slick = zn.effect === "slick";
+        const mat = zm.material as THREE.MeshLambertMaterial;
+        const tex = ice ? this.iceTex! : this.waterTex!;
+        const key = `${zn.effect}:${zn.c0}:${zn.r0}:${w}:${h}`;
+        if (key !== this.zoneKey) {
+          this.zoneKey = key;
+          mat.map = tex;
+          // Sàn ướt mưa: cùng vân nước nhưng xám hơn và mỏng dính.
+          mat.color.set(slick ? 0x7f95bb : 0xffffff);
+          mat.needsUpdate = true;
+          tex.repeat.set(w, h);
+          zm.scale.set(w, h, 1);
+        }
+        if (!ice) tex.offset.set(Math.sin(this.time * 0.7) * 0.06, this.time * 0.05);
+        else tex.offset.set(0, 0);
+        // Báo trước: nhấp nháy mờ sát mặt sàn. Có tác dụng: nước dâng ngập cổ chân, băng phủ kín gạch.
+        const blink = Math.sin(this.time * 12) > 0 ? 1 : 0;
+        const want = !zn.on ? 0.16 + 0.3 * blink : ice ? 0.82 : slick ? 0.6 : 0.62 + Math.sin(this.time * 2.2) * 0.05;
+        mat.opacity += (want - mat.opacity) * (zn.on ? 1 - Math.exp(-8 * dt) : 1);
+        zm.position.set(zn.c0 + w / 2, zn.on && !ice && !slick ? 0.085 : 0.016, zn.r0 + h / 2);
+        if (zn.on && Math.random() < dt * (ice ? 5 : 7)) {
+          const px = zn.c0 + Math.random() * w;
+          const pz = zn.r0 + Math.random() * h;
+          if (ice) this.fx.puff({ x: px, y: 0.1, z: pz, color: 0xffffff, count: 1, speed: 0.2, up: 0.7, size: 0.045, life: 0.5 });
+          else this.fx.puff({ x: px, y: 0.12, z: pz, color: 0xcdeeff, count: 2, speed: 0.6, up: 1.1, gravity: 6, size: 0.035, life: 0.45 });
+        }
+      } else {
+        this.zoneKey = "";
+      }
+    }
+
+    const leak = sim.leak;
+    if (this.leakMesh) {
+      this.leakMesh.visible = leak !== null;
+      if (leak) {
+        this.leakMesh.position.set(leak.x, 0.06, leak.z);
+        this.leakMesh.scale.setScalar(leak.r + Math.sin(this.time * 3) * 0.03);
+      }
+    }
+
+    const sold = this.soldMark;
+    if (sold) {
+      const ch = sim.chaos;
+      const v = ch?.id === "shortage" && ch.at >= 0 ? this.world?.stations[ch.at] : null;
+      sold.visible = !!v;
+      if (v) {
+        sold.position.set(v.x, 1.7 + Math.sin(this.time * 4) * 0.05, v.z);
+        sold.scale.set(1.1, 0.64, 1);
+      }
+    }
+  }
+
   private syncLoose(sim: Sim, dt: number) {
     for (const f of sim.floor) {
       this.showItem(f.item, f.x, 0.02, f.z, f.id * 1.7, dt);
@@ -825,6 +1066,9 @@ export class Stage {
     this.unload();
     for (const t of this.bubbleTex.values()) t.dispose();
     this.alertTex?.dispose();
+    this.waterTex?.dispose();
+    this.iceTex?.dispose();
+    this.soldTex?.dispose();
     this.fx.mesh.geometry.dispose();
     this.renderer.dispose();
   }

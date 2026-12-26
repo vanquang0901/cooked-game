@@ -1,4 +1,4 @@
-import type { ChaosId, IngId, LevelDef, PrepKind, StationKind, WareKind } from "../types";
+import type { ChaosId, IngId, LevelDef, PrepKind, StationKind, WareKind, ZoneEffect } from "../types";
 import { LAND_LEVELS } from "./land-levels";
 
 /**
@@ -12,6 +12,7 @@ import { LAND_LEVELS } from "./land-levels";
  *                     G  vỉ nướng than  X  máy xay sinh tố H  phin cà phê
  *                     Y  chảo dầu       S  xửng hấp        Q  lò than quạt tay
  *                     U  gác bếp hun khói
+ *   băng chuyền:      >  chạy sang đông  <  sang tây      ^  lên bắc      V  xuống nam
  *
  *   thùng nguyên liệu: r rau, t cà chua, c dưa leo, m thịt, b bánh mì, n bánh phở, g gạo, e trứng,
  *     f cá lóc, s tôm, q mực ống, o sò điệp, a bơ, d dâu, u sữa, p bánh tráng, k cà phê, h gà,
@@ -74,13 +75,19 @@ export const STATION_CHARS: Record<string, { kind: StationKind; ware?: WareKind 
   T: { kind: "trash" },
 };
 
+/** Ký tự băng chuyền → hướng chạy, đánh số như `Station.face`. */
+export const BELT_CHARS: Record<string, number> = { V: 0, ">": 1, "^": 2, "<": 3 };
+
 export const CHAOS_INFO: Record<ChaosId, { name: string; desc: string; duration: number; color: string }> = {
   rush: { name: "Giờ cao điểm!", desc: "Khách ùa tới, tiền tip nhân đôi", duration: 20, color: "#ff9f43" },
   thief: { name: "Chôm Chôm ghé thăm!", desc: "Đuổi hoặc ném đồ vào gấu mèo trộm", duration: 30, color: "#8e7cc3" },
-  blackout: { name: "Mất điện!", desc: "Cả phố tối om, nấu theo trí nhớ nào", duration: 15, color: "#34495e" },
+  blackout: { name: "Mất điện!", desc: "Cả phố tối om, máy chạy điện cũng đứng im", duration: 15, color: "#34495e" },
   slippery: { name: "Sàn trơn!", desc: "Ai đó làm đổ nước mắm rồi", duration: 15, color: "#48b5c4" },
   bigfire: { name: "Lửa lớn!", desc: "Bếp cháy rực, chín nhanh và khét cũng nhanh", duration: 16, color: "#ee5a3a" },
   vip: { name: "Khách VIP!", desc: "Đơn vàng trả gấp ba, nhưng rất nóng ruột", duration: 5, color: "#f1c40f" },
+  dizzy: { name: "Chóng mặt!", desc: "Hít phải khói bếp: phím di chuyển bị đảo ngược", duration: 8, color: "#b07cd8" },
+  pipe: { name: "Vỡ ống nước!", desc: "Nước tràn ra sàn. Tới bồn rửa, bấm phím Làm để sửa", duration: 26, color: "#3d9be0" },
+  shortage: { name: "Hết hàng!", desc: "Một thùng nguyên liệu tạm hết, chờ xe hàng tới", duration: 18, color: "#a8875c" },
 };
 
 const SAIGON: LevelDef[] = [
@@ -185,12 +192,12 @@ const SAIGON: LevelDef[] = [
     land: "saigon",
     name: "Đại tiệc hỗn loạn",
     tagline: "Đêm hội đèn lồng",
-    tip: "Tất cả cùng lúc: mọi món, mọi rắc rối. Giữ chuỗi giao món liên tiếp để hốt tip thật đậm!",
+    tip: "Tất cả cùng lúc: mọi món, mọi rắc rối. Thái xong cứ thả lên băng chuyền giữa bếp, nó tự trôi sang phía quầy giao. Giữ chuỗi giao món liên tiếp để hốt tip thật đậm!",
     map: [
       "#nmg#PP#FF#ebc#",
-      "#.............W",
-      "#.............D",
-      "B..#rt#.####..#",
+      "r.............W",
+      "t.............D",
+      "B..#>>>>>>#...#",
       "B.............K",
       "#.1.........2.L",
       "T.............#",
@@ -201,7 +208,7 @@ const SAIGON: LevelDef[] = [
     orderEvery: [14, 18],
     patience: 82,
     maxOrders: 5,
-    chaos: { pool: ["rush", "thief", "blackout", "slippery", "bigfire", "vip"], first: 30, every: [24, 32] },
+    chaos: { pool: ["rush", "thief", "blackout", "bigfire", "vip", "dizzy", "shortage"], first: 30, every: [24, 32] },
     stars: [130, 260, 400],
     mood: "festival",
   },
@@ -210,6 +217,37 @@ const SAIGON: LevelDef[] = [
 export const LEVELS: LevelDef[] = [...SAIGON, ...LAND_LEVELS];
 
 const LEVEL_INDEX = new Map(LEVELS.map((l, i) => [l.id, i]));
+
+/** Lời nhắc trên màn hình cho từng kiểu mảng sàn: lúc sắp xảy ra và lúc đang diễn ra. */
+export const ZONE_INFO: Record<ZoneEffect, { warn: string; on: string; color: string }> = {
+  flood: { warn: "Nước sắp tràn vào!", on: "Sàn đang ngập", color: "#3d9be0" },
+  ice: { warn: "Sàn sắp đóng băng!", on: "Sàn đóng băng", color: "#6fb8d8" },
+  slick: { warn: "Mưa hắt vào bếp!", on: "Sàn ướt trơn", color: "#5d7fa8" },
+};
+
+/**
+ * Những biến đổi riêng của căn bếp trong một màn (băng chuyền, mâm xoay, sàn ngập...),
+ * để thẻ giới thiệu màn nói trước cho người chơi biết.
+ */
+export function kitchenTwists(level: LevelDef): { icon: string | null; name: string; desc: string }[] {
+  const out: { icon: string | null; name: string; desc: string }[] = [];
+  if (level.map.some((row) => [...row].some((ch) => ch in BELT_CHARS))) {
+    out.push({ icon: "station:belt", name: "Băng chuyền", desc: "Đặt đồ lên là nó tự trôi theo mũi tên tới cuối dây. Lấy và đặt y như ở quầy thường." });
+  }
+  const tw = level.twist;
+  if (tw?.kind === "carousel") {
+    out.push({ icon: null, name: tw.name, desc: `Cứ ${tw.every} giây, các bàn đứng trên bệ đỏ vàng lại nhảy sang chỗ kế bên, mang theo mọi thứ đang để trên đó.` });
+  }
+  if (tw?.kind === "zone") {
+    const desc = {
+      flood: "Từng lúc một mảng sàn bị ngập: lội qua rất chậm và lướt cũng không nhanh. Thấy sàn nhấp nháy xanh thì tránh ra.",
+      ice: "Từng lúc một mảng sàn đóng băng: bước lên là trượt dài. Thấy sàn nhấp nháy trắng thì đi vòng hoặc bước thật khẽ.",
+      slick: "Mưa phùn hắt vào làm một mảng sàn ướt nhẹp: chạy qua là trượt. Thấy sàn nhấp nháy thì giảm tốc.",
+    }[tw.effect];
+    out.push({ icon: null, name: { flood: "Nước tràn vào bếp", ice: "Sàn đóng băng", slick: "Sàn trơn vì mưa" }[tw.effect], desc });
+  }
+  return out;
+}
 
 /** Các trạm sơ chế và dụng cụ nấu có mặt trong một màn, theo thứ tự xuất hiện trên bản đồ. */
 export function levelTools(level: LevelDef): { preps: PrepKind[]; wares: WareKind[] } {

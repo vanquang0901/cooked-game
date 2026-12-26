@@ -70,7 +70,7 @@ export function bakeIcons(size = 160): IconSet {
   for (const id of RECIPE_IDS) shoot(`dish:${id}`, buildDish(id), 0.8, 0.5, undefined, 1.0);
   // Trạm bếp: để thẻ giới thiệu vùng đất và màn chơi chỉ cho người chơi dụng cụ mới trông ra sao.
   const stationIcon = (name: string, spec: Partial<Station>) => {
-    const st: Station = { id: 0, kind: "counter", c: 0, r: 0, face: 0, item: null, ing: null, ware: null, bare: false, contents: [], cook: 0, cookState: "idle", dirty: 0, wash: 0, clean: 0, ...spec };
+    const st: Station = { id: 0, kind: "counter", c: 0, r: 0, face: 0, item: null, ing: null, ware: null, bare: false, dir: -1, contents: [], cook: 0, cookState: "idle", dirty: 0, wash: 0, clean: 0, ...spec };
     const v = buildStation(st);
     const g = new THREE.Group();
     g.add(v.fixed, v.live);
@@ -82,6 +82,7 @@ export function bakeIcons(size = 160): IconSet {
   };
   for (const ware of WARE_IDS) stationIcon(ware, { kind: "stove", ware });
   for (const kind of ["board", "grinder", "mortar"] as const) stationIcon(kind, { kind });
+  stationIcon("belt", { kind: "belt", dir: 1 });
 
   // Ba biểu tượng nhắc việc vẽ thẳng bằng canvas 2D.
   const draw = (name: string, paint: (ctx: CanvasRenderingContext2D, s: number) => void) => {
@@ -144,6 +145,20 @@ export function bakeIcons(size = 160): IconSet {
     ctx.beginPath();
     ctx.moveTo(s * 0.5, s * 0.6);
     ctx.lineTo(s * 0.5, s * 0.8);
+    ctx.stroke();
+  });
+
+  draw("ui:wrench", (ctx, s) => {
+    badge(ctx, s, "#3d9be0");
+    // Cờ lê: cán chéo, đầu ngàm chữ C.
+    ctx.lineWidth = s * 0.11;
+    ctx.beginPath();
+    ctx.moveTo(s * 0.33, s * 0.69);
+    ctx.lineTo(s * 0.58, s * 0.42);
+    ctx.stroke();
+    ctx.lineWidth = s * 0.085;
+    ctx.beginPath();
+    ctx.arc(s * 0.64, s * 0.36, s * 0.115, Math.PI * 0.05, Math.PI * 1.45);
     ctx.stroke();
   });
 

@@ -95,7 +95,9 @@ export type StationKind =
   | "window"
   | "return"
   | "trash"
-  | "crate";
+  | "crate"
+  /** Băng chuyền: mặt bàn tự đẩy món đồ sang ô kế tiếp theo hướng `dir`. */
+  | "belt";
 
 /**
  * idle: trống, hoặc đã có đồ nhưng chưa bật máy / chưa ai đứng làm.
@@ -110,6 +112,8 @@ export interface Station {
   r: number;
   /** Hướng mặt trước của trạm (ô sàn kề bên): 0 = nam (+z), 1 = đông, 2 = bắc, 3 = tây. */
   face: number;
+  /** Hướng chạy của băng chuyền, đánh số như `face`; -1 nếu trạm không phải băng chuyền. */
+  dir: number;
   /** Món đang nằm trên mặt bàn (counter, board, return). */
   item: Item | null;
   /** Nguyên liệu của thùng (crate). */
@@ -261,12 +265,46 @@ export type ChaosId =
   | "blackout"
   | "slippery"
   | "bigfire"
-  | "vip";
+  | "vip"
+  /** Đầu bếp chóng mặt: phím di chuyển bị đảo ngược. */
+  | "dizzy"
+  /** Vỡ ống nước ở bồn rửa: nước loang ra sàn cho tới khi có người sửa. */
+  | "pipe"
+  /** Một thùng nguyên liệu tạm hết hàng. */
+  | "shortage";
 
 export interface ChaosState {
   id: ChaosId;
   t: number;
   total: number;
+  /** Trạm dính vào sự kiện (bồn rửa vỡ ống, thùng hết hàng); -1 nếu sự kiện không gắn với trạm nào. */
+  at: number;
+  /** Tiến độ sửa ống nước, 0..1. */
+  fix: number;
+}
+
+/** flood: ngập nước, lội chậm. ice: đóng băng, trượt dài. slick: sàn ướt mưa, trượt nhẹ hơn băng. */
+export type ZoneEffect = "flood" | "ice" | "slick";
+
+/**
+ * Biến đổi riêng của căn bếp trong một màn, chạy suốt màn chứ không phải sự kiện ngẫu nhiên.
+ * (Băng chuyền thì vẽ thẳng trên bản đồ bằng các ký tự mũi tên.)
+ */
+export type Twist =
+  /** Các trạm nằm trên `ring` cứ `every` giây lại nhảy sang ô kế tiếp của vòng, mang theo mọi thứ đang có trên mình. */
+  | { kind: "carousel"; name: string; ring: [number, number][]; every: number }
+  /** Từng lúc một mảng sàn `size` ô bị ngập (lội chậm), đóng băng hoặc ướt mưa (trượt), kéo dài `last` giây. */
+  | { kind: "zone"; effect: ZoneEffect; size: [number, number]; every: [number, number]; last: number };
+
+/** Mảng sàn đang bị ngập hoặc đóng băng. `on` = false là mới báo trước, chưa có tác dụng. */
+export interface Zone {
+  effect: ZoneEffect;
+  c0: number;
+  r0: number;
+  c1: number;
+  r1: number;
+  t: number;
+  on: boolean;
 }
 
 export type ThiefState = "none" | "in" | "grab" | "out";
@@ -318,6 +356,8 @@ export interface LevelDef {
   mood: LevelMood;
   /** Ô trống giữa bếp của màn này là nước hay đá, nếu khác với mặc định của vùng đất. */
   gap?: "water" | "rock";
+  /** Căn bếp tự biến đổi trong lúc chơi: bàn đổi chỗ, sàn ngập, sàn đóng băng. */
+  twist?: Twist;
 }
 
 /** Sự kiện một-lần mà mô phỏng phát ra để phần hình và âm phản hồi. */
@@ -351,6 +391,14 @@ export type SimEvent =
   | { type: "plateReturn"; station: number }
   | { type: "chaosStart"; id: ChaosId }
   | { type: "chaosEnd"; id: ChaosId }
+  /** Mâm xoay sắp đổi chỗ / vừa đổi chỗ. */
+  | { type: "spinWarn" }
+  | { type: "spin" }
+  /** Mảng sàn sắp ngập hoặc đóng băng / bắt đầu có tác dụng / đã rút. */
+  | { type: "zoneWarn"; effect: ZoneEffect }
+  | { type: "zoneOn"; effect: ZoneEffect }
+  | { type: "zoneOff" }
+  | { type: "pipeFixed"; station: number; chef: number; bonus: number }
   | { type: "thiefIn" }
   | { type: "thiefGrab"; x: number; z: number }
   | { type: "thiefHit"; x: number; z: number; bonus: number }

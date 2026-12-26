@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { PREPS, WARES } from "../data/ingredients";
 import { LANDS, landLevels, landOf, levelPos, type LandDef } from "../data/lands";
-import { CHAOS_INFO, LEVELS, levelTools } from "../data/levels";
+import { CHAOS_INFO, LEVELS, kitchenTwists, levelTools } from "../data/levels";
 import { RECIPES } from "../data/recipes";
 import { starsOf } from "../progress";
 import { SKINS } from "../render/characters";
@@ -593,6 +593,18 @@ export function LevelIntro() {
             );
           })}
         </div>
+
+        {/* Màn cuối của mỗi vùng có căn bếp tự biến đổi: nói trước để người chơi không bị bất ngờ. */}
+        {kitchenTwists(level).map((t) => (
+          <div key={t.name} className="flex items-center gap-3 rounded-2xl border-[3px] border-[#5a3a22] bg-[#ffe9c2] px-3 py-2">
+            {t.icon ? <Art name={t.icon} size={62} className="-my-1 shrink-0" /> : <span className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-full bg-[#ee5a3a] text-[26px] font-extrabold leading-none text-white">!</span>}
+            <div className="min-w-0">
+              <div className="text-[12px] font-extrabold uppercase tracking-wider text-[#ee5a3a]">Bếp biến đổi</div>
+              <div className="text-[18px] font-extrabold leading-tight">{t.name}</div>
+              <div className="text-[14px] font-bold leading-snug opacity-80">{t.desc}</div>
+            </div>
+          </div>
+        ))}
 
         {level.chaos && (
           <div className="flex flex-wrap items-center gap-2">

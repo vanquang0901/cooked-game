@@ -128,7 +128,27 @@ const VIGNETTE: Partial<Record<string, string>> = {
   slippery: "inset 0 0 140px 30px rgba(110,193,228,0.5)",
   bigfire: "inset 0 0 150px 34px rgba(238,90,58,0.5)",
   thief: "inset 0 0 120px 20px rgba(142,124,195,0.35)",
+  dizzy: "inset 0 0 170px 44px rgba(176,124,216,0.55)",
+  pipe: "inset 0 0 130px 24px rgba(61,155,224,0.4)",
 };
+
+/** Căn bếp biến đổi: mâm còn mấy giây nữa thì xoay, sàn đang ngập hay đóng băng. */
+export function TwistChip() {
+  const label = useHud((h) => h.twist?.label ?? null);
+  const warn = useHud((h) => h.twist?.warn ?? false);
+  const color = useHud((h) => h.twist?.color ?? "#ee5a3a");
+  if (!label) return null;
+  return (
+    <div
+      className={`${s.pill} ${warn ? s.pulse : ""} absolute bottom-[78px] left-3 gap-2 px-3 py-1.5 text-[14px] ${warn ? "text-white" : ""}`}
+      style={warn ? { background: color } : undefined}
+      role="status"
+    >
+      <i className="block h-2.5 w-2.5 rounded-full" style={{ background: warn ? "#fffaf0" : color }} />
+      <span className="whitespace-nowrap tabular-nums">{label}</span>
+    </div>
+  );
+}
 
 export function ChaosBanner() {
   const id = useHud((h) => h.chaos?.id ?? null);
@@ -221,6 +241,7 @@ export function GameHUD() {
       <ScoreDisplay />
       <PlateCounter />
       <ChaosBanner />
+      <TwistChip />
       <NetStatus />
       <HudButtons />
     </div>

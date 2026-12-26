@@ -1,7 +1,7 @@
 import { Sfx } from "../audio/sfx";
 import { landLevels, nextInLand } from "../data/lands";
-import { CHAOS_INFO, LEVELS } from "../data/levels";
-import { WARES } from "../data/ingredients";
+import { CHAOS_INFO, LEVELS, ZONE_INFO } from "../data/levels";
+import { INGS, WARES } from "../data/ingredients";
 import { GuestView } from "../net/guest";
 import { InputSender, RemoteInput, SNAP_HZ, makeRoomCode, normalizeRoomCode, type RoomState, type SnapMsg } from "../net/protocol";
 import { Room, type CloseReason, type Role } from "../net/room";
@@ -259,7 +259,7 @@ export class Game {
     const room = s.mode === "online" ? this.joined : null;
     this.view = room?.role === "guest" ? new GuestView(this.sim, room.seat) : null;
     this.sfx.tempo = 112;
-    hud.set({ result: null, goals: this.sim.starThresholds(), chaos: null });
+    hud.set({ result: null, goals: this.sim.starThresholds(), chaos: null, twist: null });
     this.setNet({ peerLost: false });
     if (countdown) {
       this.countdown = COUNTDOWN;
@@ -358,7 +358,7 @@ export class Game {
   private toMap() {
     this.clearTimers();
     this.sfx.stopMusic();
-    hud.set({ screen: "map", result: null, chaos: null });
+    hud.set({ screen: "map", result: null, chaos: null, twist: null });
     this.setNet({ peerLost: false });
     this.attract(hud.get().levelIndex);
   }
@@ -603,7 +603,7 @@ export class Game {
       this.clearTimers();
       this.sfx.stopMusic();
     }
-    hud.set({ levelIndex: level, screen, result: null, chaos: null });
+    hud.set({ levelIndex: level, screen, result: null, chaos: null, twist: null });
     if (moved || inGame) this.attract(level);
   }
 
@@ -803,7 +803,22 @@ export class Game {
       orders: sim.orders.map((o) => ({ id: o.id, recipe: o.recipe, frac: Math.max(0, o.t / o.total), vip: o.vip })),
       plates: sim.plateCounts(),
       chaos: sim.chaos ? { id: sim.chaos.id, frac: Math.max(0, sim.chaos.t / sim.chaos.total) } : null,
+      twist: this.twistHud(sim),
     });
+  }
+
+  /** Dòng nhắc ở góc màn hình về căn bếp biến đổi: mâm còn mấy giây thì xoay, sàn đang ngập hay đóng băng. */
+  private twistHud(sim: Sim): { label: string; warn: boolean; color: string } | null {
+    const tw = sim.level.twist;
+    if (!tw || sim.over) return null;
+    if (tw.kind === "carousel") {
+      const left = Math.max(0, Math.ceil(sim.spin.t));
+      return { label: `${tw.name}: ${left} giây nữa`, warn: sim.spin.t <= 2.5, color: "#ee5a3a" };
+    }
+    const zn = sim.zone;
+    if (!zn) return null;
+    const info = ZONE_INFO[zn.effect];
+    return { label: zn.on ? info.on : info.warn, warn: true, color: info.color };
   }
 
   private updatePrompts(sim: Sim | null, active: boolean) {
@@ -939,11 +954,53 @@ export class Game {
         case "dash":
           this.sfx.play("dash");
           break;
-        case "chaosStart":
+        case "chaosStart": {
           this.sfx.play(e.id === "thief" ? "thief" : "chaos");
+          if (e.id === "pipe") this.sfx.play("splash");
           hud.set({ chaosSeq: hud.get().chaosSeq + 1 });
+          // Sự kiện gắn với một trạm: chỉ thẳng vào trạm đó cho người chơi biết chạy đi đâu.
+          const spot = sim.chaos && sim.chaos.at >= 0 ? sim.stations[sim.chaos.at] : null;
+          if (spot && e.id === "shortage" && spot.ing) this.overlay.float(`Hết ${INGS[spot.ing].name}!`, spot.c + 0.5, 2.3, spot.r + 0.5, "bad", 24);
+          if (spot && e.id === "pipe") this.overlay.float("Sửa ống nước ở đây!", spot.c + 0.5, 2.5, spot.r + 0.5, "info", 24);
           refresh = true;
           break;
+        }
+        case "spinWarn": {
+          this.sfx.play("warn");
+          const tw = sim.level.twist;
+          if (tw?.kind === "carousel") {
+            const cx = tw.ring.reduce((a, p) => a + p[0] + 0.5, 0) / tw.ring.length;
+            const cz = tw.ring.reduce((a, p) => a + p[1] + 0.5, 0) / tw.ring.length;
+            this.overlay.float("Sắp xoay!", cx, 2.4, cz, "info", 26);
+          }
+          refresh = true;
+          break;
+        }
+        case "spin":
+          this.sfx.play("spin");
+          refresh = true;
+          break;
+        case "zoneWarn": {
+          this.sfx.play("warn");
+          const zn = sim.zone;
+          if (zn) this.overlay.float(ZONE_INFO[e.effect].warn, (zn.c0 + zn.c1 + 1) / 2, 1.4, (zn.r0 + zn.r1 + 1) / 2, "bad", 26);
+          refresh = true;
+          break;
+        }
+        case "zoneOn":
+          this.sfx.play(e.effect === "ice" ? "freeze" : "splash");
+          refresh = true;
+          break;
+        case "zoneOff":
+          refresh = true;
+          break;
+        case "pipeFixed": {
+          this.sfx.play("fixed");
+          const s = sim.stations[e.station];
+          this.overlay.float(`Sửa xong! +${e.bonus}k`, s.c + 0.5, 2.3, s.r + 0.5, "gold", 24);
+          refresh = true;
+          break;
+        }
         case "chaosEnd":
           refresh = true;
           break;
@@ -1002,7 +1059,7 @@ export class Game {
       hasNext: nextInLand(s.levelIndex) >= 0 && starsOf(progress, level.id) > 0,
       landDone: nextInLand(s.levelIndex) < 0 && starsOf(progress, level.id) > 0,
     };
-    hud.set({ screen: "results", result, progress, chaos: null });
+    hud.set({ screen: "results", result, progress, chaos: null, twist: null });
     this.persist();
     this.hostRoom?.setState({ phase: "results", pausedBy: -1 });
     for (let i = 0; i < stars; i++) {

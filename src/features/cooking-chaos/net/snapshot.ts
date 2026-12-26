@@ -51,8 +51,13 @@ export interface Snapshot {
   c: number;
   /** 1 khi màn đã kết thúc. */
   o: number;
-  /** Sự kiện hỗn loạn: [mã, giây còn lại, tổng giây]. */
-  x: [number, number, number] | 0;
+  /** Sự kiện hỗn loạn: [mã, giây còn lại, tổng giây, trạm dính vào (-1 nếu không có), tiến độ sửa ống]. */
+  x: [number, number, number, number, number] | 0;
+  /**
+   * Bếp biến đổi, đọc theo kiểu của màn: mâm xoay là [số lần đã đổi chỗ, giây tới lần kế];
+   * mảng sàn ngập/đóng băng là [1 nếu đã có tác dụng, c0, r0, c1, r1, giây còn lại]. Rỗng là không có gì.
+   */
+  tw: number[];
   /** Thống kê: đã giao, bị lỡ, tip, chuỗi dài nhất, đuổi trộm, số lần ném. */
   st: [number, number, number, number, number, number];
   ch: ChefWire[];
@@ -146,7 +151,8 @@ export function encodeSnapshot(sim: Sim): Snapshot {
     s: sim.score,
     c: sim.combo,
     o: sim.over ? 1 : 0,
-    x: sim.chaos ? [CHAOS_IDS.indexOf(sim.chaos.id), r2(sim.chaos.t), sim.chaos.total] : 0,
+    x: sim.chaos ? [CHAOS_IDS.indexOf(sim.chaos.id), r2(sim.chaos.t), sim.chaos.total, sim.chaos.at, r3(sim.chaos.fix)] : 0,
+    tw: encodeTwist(sim),
     st: [st.served, st.failed, st.tips, st.bestCombo, st.thiefScared, st.thrown],
     ch: sim.chefs.map(encodeChef),
     sn: sim.stations
@@ -159,10 +165,25 @@ export function encodeSnapshot(sim: Sim): Snapshot {
   };
 }
 
+function encodeTwist(sim: Sim): number[] {
+  const tw = sim.level.twist;
+  if (tw?.kind === "carousel") return [sim.spin.n, r2(sim.spin.t)];
+  const z = sim.zone;
+  if (tw?.kind === "zone" && z) return [z.on ? 1 : 0, z.c0, z.r0, z.c1, z.r1, r2(z.t)];
+  return [];
+}
+
 function pick<T>(list: T[], i: number, what: string): T {
   const v = list[i];
   if (v === undefined) throw new Error(`${what} lạ: ${i}`);
   return v;
+}
+
+/** Trạm mà một sự kiện dính vào: -1 là không có, còn lại phải là trạm có thật của màn. */
+function stationRef(sim: Sim, id: number) {
+  if (id === -1 || id === undefined) return -1;
+  if (!sim.stations[id]) throw new Error(`trạm lạ: ${id}`);
+  return id;
 }
 
 /**
@@ -172,7 +193,7 @@ function pick<T>(list: T[], i: number, what: string): T {
  */
 export function applySnapshot(sim: Sim, snap: Snapshot) {
   if (!Array.isArray(snap.ch) || snap.ch.length !== sim.chefs.length) throw new Error("snapshot khác số đầu bếp");
-  if (!Array.isArray(snap.sn) || !Array.isArray(snap.fl) || !Array.isArray(snap.sh) || !Array.isArray(snap.or)) throw new Error("snapshot thiếu trường");
+  if (!Array.isArray(snap.sn) || !Array.isArray(snap.fl) || !Array.isArray(snap.sh) || !Array.isArray(snap.or) || !Array.isArray(snap.tw)) throw new Error("snapshot thiếu trường");
 
   // Giải mã hết ra biến tạm trước, để snapshot hỏng giữa chừng không làm trạng thái dở dang.
   const chefs = snap.ch.map((w) => ({ w, held: itemOrNull(w[5]) }));
@@ -187,7 +208,12 @@ export function applySnapshot(sim: Sim, snap: Snapshot) {
   });
   const shots = snap.sh.map((w) => ({ item: decodeItem(w[0]), x: w[1], z: w[2], vx: w[3], vz: w[4], dist: w[5], range: w[6], by: w[7] }));
   const orders = snap.or.map((w) => ({ id: w[0], recipe: pick(RECIPE_IDS, w[1], "món"), t: w[2], total: w[3], vip: w[4] === 1 }));
-  const chaos = snap.x ? { id: pick(CHAOS_IDS, snap.x[0], "sự kiện"), t: snap.x[1], total: snap.x[2] } : null;
+  const chaos = snap.x ? { id: pick(CHAOS_IDS, snap.x[0], "sự kiện"), t: snap.x[1], total: snap.x[2], at: stationRef(sim, snap.x[3]), fix: Number(snap.x[4]) || 0 } : null;
+  const twist = sim.level.twist;
+  const tw = snap.tw;
+  if (!tw.every((v) => Number.isFinite(v))) throw new Error("bếp biến đổi sai dạng");
+  const spinN = twist?.kind === "carousel" && tw.length >= 2 ? tw[0] : null;
+  if (spinN !== null && (!Number.isInteger(spinN) || spinN < 0)) throw new Error(`mâm xoay lạ: ${spinN}`);
   const thief = snap.th ? { state: pick(THIEF_STATES, snap.th[0], "trạng thái trộm"), w: snap.th, loot: itemOrNull(snap.th[5]) } : null;
 
   sim.time = snap.t;
@@ -196,6 +222,13 @@ export function applySnapshot(sim: Sim, snap: Snapshot) {
   sim.combo = snap.c;
   sim.over = snap.o === 1;
   sim.chaos = chaos;
+  if (spinN !== null) {
+    if (spinN !== sim.spin.n) sim.setSpin(spinN);
+    sim.spin.t = tw[1];
+  }
+  if (twist?.kind === "zone") {
+    sim.zone = tw.length >= 6 ? { effect: twist.effect, on: tw[0] === 1, c0: tw[1], r0: tw[2], c1: tw[3], r1: tw[4], t: tw[5] } : null;
+  }
   const [served, failed, tips, bestCombo, thiefScared, thrown] = snap.st;
   sim.stats = { served, failed, tips, bestCombo, thiefScared, thrown };
 
