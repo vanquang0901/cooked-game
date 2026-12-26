@@ -75,6 +75,12 @@ export interface ChefInput {
   work: boolean;
   /** Nhấn một lần: lướt. */
   dash: boolean;
+  /**
+   * Thứ người chơi đang nhắm lúc bấm Lấy/Làm, khi họ nhìn căn bếp qua một màn hình không phải của
+   * chính bản mô phỏng này (chơi online). Bỏ trống thì dùng thứ đầu bếp đang đứng trước mặt;
+   * `null` là chủ ý không nhắm gì (thả xuống sàn, ném).
+   */
+  aim?: TargetRef | null;
 }
 
 export type TargetRef =

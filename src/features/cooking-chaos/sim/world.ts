@@ -34,6 +34,8 @@ const DASH_TIME = 0.17;
 const DASH_COOLDOWN = 0.55;
 const THROW_SPEED = 11;
 const THROW_RANGE = 4.6;
+/** Đích do người chơi chỉ định (`ChefInput.aim`) được xa hơn tầm với thường ngần này ô. */
+const AIM_SLACK = 0.5;
 const WASH_TIME = 1.9;
 const PLATE_RETURN_DELAY = 6.5;
 const EXPIRE_PENALTY = 6;
@@ -304,7 +306,12 @@ export class Sim {
 
   // ------------------------------------------------------------ đầu bếp
 
-  private stepChef(chef: Chef, input: ChefInput | undefined, dt: number) {
+  /**
+   * Phần di chuyển của một đầu bếp trong một bước: vận tốc, lướt, va chạm với bếp, rồi chọn
+   * thứ đang đứng trước mặt. Tách riêng khỏi phần thao tác để máy khách khi chơi online tự
+   * dự đoán được bước đi của chính mình, không phải chờ chủ phòng trả lời.
+   */
+  moveChef(chef: Chef, input: ChefInput | undefined, dt: number) {
     let mx = input?.mx ?? 0;
     let mz = input?.mz ?? 0;
     const len = Math.hypot(mx, mz);
@@ -346,18 +353,61 @@ export class Sim {
     chef.x += chef.vx * dt;
     chef.z += chef.vz * dt;
     this.collide(chef, px, pz);
-
     chef.target = this.pickTarget(chef);
-    if (input?.grab) {
+  }
+
+  private stepChef(chef: Chef, input: ChefInput | undefined, dt: number) {
+    this.moveChef(chef, input, dt);
+    let grab = input?.grab ?? false;
+    let work = input?.work ?? false;
+    // Thứ người chơi nhắm không còn trong tầm tay: bỏ cú bấm, còn hơn làm một việc họ không định làm
+    // (ném mất nguyên liệu, đặt đồ xuống sàn).
+    if (input && input.aim !== undefined && (grab || work) && !this.takeAim(chef, input.aim)) grab = work = false;
+    if (grab) {
       const act = this.resolveGrab(chef);
       if (act) act.run();
       else this.emit({ type: "nope", chef: chef.id });
     }
-    if (input?.work) {
+    if (work) {
       const act = this.resolveWork(chef);
       if (act) act.run();
     }
     this.stepWork(chef, dt);
+  }
+
+  /**
+   * Người chơi bấm theo thứ họ thấy trên màn hình của mình, có thể lệch đôi chút so với ở đây.
+   * Nếu thứ đó vẫn trong tầm tay thì quay đầu bếp về phía nó và nhắm vào nó, để kết quả khớp với
+   * gợi ý họ nhìn thấy. Trả về false nếu nó không còn đó hoặc đã ngoài tầm tay.
+   */
+  private takeAim(chef: Chef, aim: TargetRef | null) {
+    if (!aim) {
+      chef.target = null;
+      return true;
+    }
+    let x: number;
+    let z: number;
+    let reach: number;
+    if (aim.type === "station") {
+      const s = this.stations[aim.id];
+      if (!s) return false;
+      x = s.c + 0.5;
+      z = s.r + 0.5;
+      reach = 1.25 + AIM_SLACK;
+    } else {
+      const f = this.floor.find((it) => it.id === aim.id);
+      if (!f) return false;
+      x = f.x;
+      z = f.z;
+      reach = 0.95 + AIM_SLACK;
+    }
+    const dx = x - chef.x;
+    const dz = z - chef.z;
+    const d = Math.hypot(dx, dz);
+    if (d > reach) return false;
+    if (d > 0.3) chef.dir = Math.atan2(dx, dz);
+    chef.target = aim;
+    return true;
   }
 
   private collide(chef: Chef, px: number, pz: number) {
@@ -397,7 +447,8 @@ export class Sim {
     }
   }
 
-  private separateChefs() {
+  /** Đẩy hai đầu bếp đang chồng lên nhau ra xa, mỗi người một nửa. */
+  separateChefs() {
     for (let i = 0; i < this.chefs.length; i++) {
       for (let j = i + 1; j < this.chefs.length; j++) {
         const a = this.chefs[i];
@@ -419,6 +470,24 @@ export class Sim {
         this.collide(a, ax, az);
         this.collide(b, bx, bz);
       }
+    }
+  }
+
+  /**
+   * Cho một đầu bếp nghỉ tay (người điều khiển đã rời trận): ngừng việc đang làm và thả món
+   * đang cầm xuống sàn để người còn lại nhặt được.
+   */
+  benchChef(id: number) {
+    const chef = this.chefs[id];
+    if (!chef) return;
+    chef.workOn = -1;
+    chef.vx = 0;
+    chef.vz = 0;
+    chef.dashT = 0;
+    if (chef.held) {
+      this.land(chef.held, chef.x, chef.z);
+      chef.held = null;
+      chef.pulse++;
     }
   }
 

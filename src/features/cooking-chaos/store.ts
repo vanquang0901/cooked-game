@@ -2,7 +2,8 @@ import { useSyncExternalStore } from "react";
 import type { ChaosId, RecipeId } from "./types";
 
 export type Screen = "boot" | "menu" | "map" | "intro" | "countdown" | "playing" | "paused" | "results";
-export type Mode = "solo" | "duo";
+/** solo: một người. duo: hai người chung bàn phím. online: hai người hai máy, qua mạng. */
+export type Mode = "solo" | "duo" | "online";
 
 export interface HudOrder {
   id: number;
@@ -20,6 +21,50 @@ export interface Progress {
   solo: Record<string, LevelRecord>;
   duo: Record<string, LevelRecord>;
 }
+
+/** Kỷ lục chơi online lưu chung với chế độ đôi: cùng mốc sao và cùng nhịp đơn hàng. */
+export const recordKey = (mode: Mode): keyof Progress => (mode === "solo" ? "solo" : "duo");
+
+/** Trạng thái phòng chơi online, phần mà menu và HUD cần biết. */
+export interface NetHud {
+  /** off: chưa ở trong phòng nào. */
+  status: "off" | "connecting" | "open";
+  role: "host" | "guest" | null;
+  code: string;
+  /** Người chơi kia đang có mặt. */
+  peer: boolean;
+  /** [đầu bếp chủ phòng, đầu bếp khách]. */
+  skins: [string, string];
+  /** Độ trễ khứ hồi giữa hai máy (ms). */
+  rtt: number | null;
+  /** Máy mình đang rớt khỏi kênh, đang tự nối lại. */
+  linkDown: boolean;
+  /** (Khách) chủ phòng đang im lặng lâu bất thường. */
+  waiting: boolean;
+  /** (Chủ phòng) khách rớt mạng giữa trận, đang chờ quyết định. */
+  peerLost: boolean;
+  /** Ai bấm tạm dừng: 0 chủ phòng, 1 khách, -1 không ai. */
+  pausedBy: number;
+  /** Lỗi khi tạo hoặc vào phòng. */
+  error: string | null;
+  /** Lời nhắn sau khi phòng đóng (chủ phòng rời, mất kết nối...). */
+  notice: string | null;
+}
+
+export const NET_OFF: NetHud = {
+  status: "off",
+  role: null,
+  code: "",
+  peer: false,
+  skins: ["cat", "frog"],
+  rtt: null,
+  linkDown: false,
+  waiting: false,
+  peerLost: false,
+  pausedBy: -1,
+  error: null,
+  notice: null,
+};
 
 export interface Result {
   score: number;
@@ -54,6 +99,7 @@ export interface HudState {
   muted: boolean;
   icons: Record<string, string>;
   progress: Progress;
+  net: NetHud;
 }
 
 const initial: HudState = {
@@ -74,6 +120,7 @@ const initial: HudState = {
   muted: false,
   icons: {},
   progress: { solo: {}, duo: {} },
+  net: NET_OFF,
 };
 
 let state = initial;

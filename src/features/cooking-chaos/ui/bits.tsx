@@ -159,7 +159,7 @@ export function Controls({ mode }: { mode: Mode }) {
     <div className={`grid gap-3 ${mode === "duo" ? "sm:grid-cols-2" : ""}`}>
       {players.map((p) => {
         const k = keyLabels(mode, p);
-        const move = mode === "solo" ? ["W", "A", "S", "D"] : p === 0 ? ["W", "A", "S", "D"] : ["↑", "←", "↓", "→"];
+        const move = mode !== "duo" || p === 0 ? ["W", "A", "S", "D"] : ["↑", "←", "↓", "→"];
         return (
           <div key={p} className="rounded-2xl bg-[#fff3dc] px-3 py-2.5 text-[14px] font-bold leading-none">
             {mode === "duo" && (

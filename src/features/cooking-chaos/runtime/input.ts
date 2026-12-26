@@ -40,9 +40,9 @@ const DUO: KeyMap[] = [
   },
 ];
 
-/** Nhãn phím hiện trong gợi ý thao tác, theo từng người chơi. */
+/** Nhãn phím hiện trong gợi ý thao tác, theo từng người chơi. Chơi online mỗi người một máy nên dùng phím như chơi đơn. */
 export function keyLabels(mode: Mode, player: number) {
-  if (mode === "solo") return { grab: "E", work: "F", dash: "Shift" };
+  if (mode !== "duo") return { grab: "E", work: "F", dash: "Shift" };
   return player === 0 ? { grab: "E", work: "F", dash: "Shift" } : { grab: ".", work: "/", dash: "Shift ⇧" };
 }
 
@@ -73,7 +73,7 @@ export class Input {
   }
 
   private maps(): KeyMap[] {
-    return this.mode === "solo" ? [SOLO] : DUO;
+    return this.mode === "duo" ? DUO : [SOLO];
   }
 
   private keydown = (e: KeyboardEvent) => {
@@ -116,7 +116,7 @@ export class Input {
     if (typeof navigator === "undefined" || !navigator.getGamepads) return null;
     const pads = Array.from(navigator.getGamepads()).filter((p): p is Gamepad => Boolean(p && p.connected));
     if (pads.length === 0) return null;
-    if (this.mode === "solo") return player === 0 ? pads[0] : null;
+    if (this.mode !== "duo") return player === 0 ? pads[0] : null;
     if (pads.length === 1) return player === 1 ? pads[0] : null;
     return pads[player] ?? null;
   }

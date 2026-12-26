@@ -1,18 +1,37 @@
 import { Sfx } from "../audio/sfx";
 import { CHAOS_INFO, LEVELS } from "../data/levels";
 import { WARES } from "../data/ingredients";
+import { GuestView } from "../net/guest";
+import { InputSender, RemoteInput, SNAP_HZ, makeRoomCode, normalizeRoomCode, type RoomState, type SnapMsg } from "../net/protocol";
+import { Room, type CloseReason, type Role } from "../net/room";
+import { encodeSnapshot } from "../net/snapshot";
+import { LocalTransport, roomTopic, type Transport } from "../net/transport";
 import { loadSave, starsOf, writeSave, type SaveData } from "../progress";
 import { CHEF_SKINS, PLAYER_CSS } from "../render/characters";
 import { bakeIcons } from "../render/icons";
 import { ui } from "../render/kit";
 import { Stage } from "../render/stage";
 import { Sim } from "../sim/world";
-import { hud, type Mode, type Result } from "../store";
+import { NET_OFF, hud, recordKey, type Mode, type NetHud, type Result } from "../store";
 import type { ChefInput, SimEvent } from "../types";
 import { Input, keyLabels } from "./input";
 import { Overlay } from "./overlay";
 
 const STEP = 1 / 60;
+const COUNTDOWN = 3.4;
+/** Khoảng cách giữa hai snapshot chủ phòng gửi cho khách (giây). */
+const SNAP_DT = 1 / SNAP_HZ;
+
+const noEdges = (i: ChefInput): ChefInput => ({ ...i, grab: false, work: false, dash: false });
+
+const CLOSE_TEXT: Record<CloseReason, string> = {
+  "not-found": "Không thấy phòng này. Kiểm tra lại mã, hoặc nhờ bạn mình tạo phòng mới nhé.",
+  full: "Phòng này đã đủ 2 người rồi.",
+  version: "Hai máy đang chạy hai phiên bản game khác nhau. Cả hai cùng tải lại trang rồi thử lại nhé.",
+  "host-left": "Chủ phòng đã rời phòng.",
+  "host-lost": "Mất kết nối với chủ phòng.",
+  error: "Không kết nối được tới máy chủ phòng chơi. Kiểm tra mạng rồi thử lại nhé.",
+};
 
 /**
  * Bộ điều phối: nối mô phỏng, hình, tiếng, phím bấm và HUD lại với nhau.
@@ -36,6 +55,29 @@ export class Game {
   private observer: ResizeObserver;
   private disposed = false;
 
+  // Chơi online. `room` khác null từ lúc bắt đầu tạo/vào phòng cho tới khi rời.
+  private room: Room | null = null;
+  /** Tăng mỗi lần tạo, vào hoặc rời phòng, để bỏ qua kết quả của thao tác cũ còn dang dở. */
+  private roomTicket = 0;
+  /** (Khách) lớp dự đoán và nội suy của trận đang chơi. */
+  private view: GuestView | null = null;
+  /** (Chủ phòng) phím bấm của khách. */
+  private remote = new RemoteInput();
+  /** (Khách) bộ gom phím bấm để gửi lên chủ phòng. */
+  private sender = new InputSender();
+  private sendDt = 0;
+  private snapT = 0;
+  /** (Khách) mốc thời gian trong trận của snapshot mới nhất đã nhận. */
+  private snapAt = -1;
+  /** (Chủ phòng) sự kiện chờ gửi kèm snapshot kế tiếp. */
+  private outbox: SimEvent[] = [];
+  /** (Khách) snapshot mới nhất chưa chép vào Sim, và các sự kiện chưa phát. */
+  private pendingSnap: SnapMsg | null = null;
+  private inbox: SimEvent[] = [];
+  /** Trận online đang chơi trên máy này, và trận đã chấm điểm xong. */
+  private round = 0;
+  private finishedRound = -1;
+
   constructor(
     private host: HTMLElement,
     overlayEl: HTMLElement,
@@ -55,6 +97,7 @@ export class Game {
     this.input.onPause = () => this.togglePause();
     this.input.onMute = () => this.toggleMute();
     document.addEventListener("visibilitychange", this.onVisibility);
+    window.addEventListener("pagehide", this.onPageHide);
 
     this.observer = new ResizeObserver(() => this.resize());
     this.observer.observe(host);
@@ -88,11 +131,21 @@ export class Game {
     writeSave(this.save);
   }
 
+  /** Các đầu bếp có mặt trong bếp, tùy chế độ chơi. */
+  private simSkins(): string[] {
+    const s = hud.get();
+    if (s.mode === "duo") return [...s.skins];
+    const room = this.joined;
+    if (room && (room.role === "guest" || room.peer)) return [...room.state.skins];
+    return [s.skins[0]];
+  }
+
   /** Dựng một màn làm phông nền cho menu: bếp có sẵn, các đầu bếp đứng nhún nhảy. */
   private attract(levelIndex: number) {
-    const s = hud.get();
     this.overlay.clear();
-    this.sim = new Sim({ level: LEVELS[levelIndex], skins: s.mode === "duo" ? [...s.skins] : [s.skins[0]] });
+    this.view = null;
+    this.pendingSnap = null;
+    this.sim = new Sim({ level: LEVELS[levelIndex], skins: this.simSkins() });
     this.stage.load(this.sim);
     this.input.enabled = false;
     this.sfx.setSizzle(0);
@@ -116,99 +169,467 @@ export class Game {
   setMode(mode: Mode) {
     this.click();
     if (hud.get().mode === mode) return;
-    hud.set({ mode });
+    // Đổi sang chơi một máy thì rời phòng online đang ở (nếu có).
+    if (this.room) this.dropRoom();
+    hud.set({ mode, net: NET_OFF });
     this.persist();
     this.attract(hud.get().levelIndex);
   }
 
   cycleSkin(player: number, dir = 1) {
     this.click();
-    const skins: [string, string] = [...hud.get().skins];
-    let i = CHEF_SKINS.indexOf(skins[player]);
+    const s = hud.get();
+    const skins: [string, string] = [...s.skins];
+    // Online: mỗi người chỉ chọn đầu bếp của mình, và không trùng với người kia.
+    const room = s.mode === "online" ? this.joined : null;
+    const taken = room ? room.state.skins[1 - room.seat] : skins[1 - player];
+    let i = CHEF_SKINS.indexOf(room ? room.state.skins[room.seat] : skins[player]);
     do {
       i = (i + dir + CHEF_SKINS.length) % CHEF_SKINS.length;
-    } while (CHEF_SKINS[i] === skins[1 - player]);
+    } while (CHEF_SKINS[i] === taken);
     skins[player] = CHEF_SKINS[i];
     hud.set({ skins });
     this.persist();
-    this.attract(hud.get().levelIndex);
+    if (room) room.setSkin(CHEF_SKINS[i]);
+    else this.attract(s.levelIndex);
   }
 
   selectLevel(index: number) {
+    if (!this.canLead()) return;
     this.click();
     hud.set({ levelIndex: index, screen: "intro" });
     this.attract(index);
+    this.hostRoom?.setState({ level: index, intro: true, phase: "lobby" });
   }
 
   closeIntro() {
+    if (!this.canLead()) return;
     this.click();
     hud.set({ screen: "map" });
+    this.hostRoom?.setState({ intro: false, phase: "lobby" });
   }
 
   startLevel() {
+    const s = hud.get();
+    const host = this.hostRoom;
+    // Online: chỉ chủ phòng được bắt đầu, và phải đủ hai người.
+    if (s.mode === "online" && !host?.peer) return;
     this.sfx.unlock();
+    const seed = (Date.now() & 0xfffffff) + s.levelIndex * 7919;
+    if (host) {
+      this.round = host.state.round + 1;
+      host.setState({ level: s.levelIndex, intro: false, phase: "countdown", round: this.round, seed, pausedBy: -1 });
+    }
+    this.beginRound(seed, true);
+  }
+
+  /** Dựng căn bếp của một trận mới. Chủ phòng và khách dùng chung seed nên bếp giống hệt nhau. */
+  private beginRound(seed: number, countdown: boolean) {
     const s = hud.get();
     this.clearTimers();
     this.overlay.clear();
-    this.sim = new Sim({
-      level: LEVELS[s.levelIndex],
-      skins: s.mode === "duo" ? [...s.skins] : [s.skins[0]],
-      seed: (Date.now() & 0xfffffff) + s.levelIndex * 7919,
-    });
+    this.sim = new Sim({ level: LEVELS[s.levelIndex], skins: this.simSkins(), seed });
     this.stage.load(this.sim);
     this.input.mode = s.mode;
     this.input.flush();
     this.input.enabled = false;
     this.acc = 0;
-    this.countdown = 3.4;
+    this.snapT = 0;
+    this.sendDt = 0;
+    this.remote.reset();
+    this.sender.reset();
+    this.outbox = [];
+    this.inbox = [];
+    this.pendingSnap = null;
+    this.snapAt = -1;
+    const room = s.mode === "online" ? this.joined : null;
+    this.view = room?.role === "guest" ? new GuestView(this.sim, room.seat) : null;
     this.sfx.tempo = 112;
-    hud.set({ screen: "countdown", countdown: 3, result: null, goals: this.sim.starThresholds(), chaos: null });
+    hud.set({ result: null, goals: this.sim.starThresholds(), chaos: null });
+    this.setNet({ peerLost: false });
+    if (countdown) {
+      this.countdown = COUNTDOWN;
+      hud.set({ screen: "countdown", countdown: 3 });
+      this.sfx.play("go", 3);
+    } else {
+      // Vào lại giữa trận: không đếm ngược nữa.
+      hud.set({ screen: "playing", countdown: -1 });
+      this.input.enabled = true;
+      this.sfx.startMusic();
+    }
     this.pushHud();
-    this.sfx.play("go", 3);
+    if (room) {
+      // Hai máy nhìn cùng một căn bếp: chỉ cho người chơi biết đầu bếp nào là của mình.
+      const me = this.sim.chefs[room.seat];
+      if (me) this.overlay.float("Bạn đây!", me.x, 2.5, me.z, "info", 26, 0.3);
+    }
   }
 
   togglePause() {
     const screen = hud.get().screen;
-    if (screen === "playing") {
-      this.input.enabled = false;
-      this.sfx.stopMusic();
-      this.sfx.setSizzle(0);
-      this.sfx.play("click");
-      hud.set({ screen: "paused" });
-    } else if (screen === "paused") {
-      this.resume();
+    const room = hud.get().mode === "online" ? this.joined : null;
+    if (room?.role === "guest") {
+      // Khách không tự dừng được trận: xin chủ phòng dừng, và chỉ gỡ được lần dừng do mình xin.
+      if (screen === "playing") room.requestPause(true);
+      else if (screen === "paused" && room.state.pausedBy === 1) room.requestPause(false);
+      return;
     }
+    if (screen === "playing") this.pause(0);
+    else if (screen === "paused") this.resume();
+  }
+
+  private pause(by: number) {
+    this.input.enabled = false;
+    this.sfx.stopMusic();
+    this.sfx.setSizzle(0);
+    this.sfx.play("click");
+    hud.set({ screen: "paused" });
+    this.hostRoom?.setState({ phase: "paused", pausedBy: by });
   }
 
   resume() {
     if (hud.get().screen !== "paused") return;
+    const room = hud.get().mode === "online" ? this.joined : null;
+    if (room?.role === "guest") {
+      this.click();
+      if (room.state.pausedBy === 1) room.requestPause(false);
+      return;
+    }
     this.click();
     this.input.flush();
     this.input.enabled = true;
     this.sfx.startMusic();
     hud.set({ screen: "playing" });
+    this.setNet({ peerLost: false });
+    this.hostRoom?.setState({ phase: "play", pausedBy: -1 });
   }
 
   retry() {
+    if (!this.canLead()) return;
     this.click();
     this.sfx.stopMusic();
     this.startLevel();
   }
 
   next() {
+    if (!this.canLead()) return;
     const s = hud.get();
     if (s.levelIndex >= LEVELS.length - 1) return this.quit();
     this.click();
     hud.set({ levelIndex: s.levelIndex + 1, screen: "intro", result: null });
     this.attract(s.levelIndex + 1);
+    this.hostRoom?.setState({ level: s.levelIndex + 1, intro: true, phase: "lobby" });
   }
 
   quit() {
+    // Khách không tự về bản đồ được (bản đồ do chủ phòng điều khiển): thoát trận nghĩa là rời phòng.
+    if (!this.canLead()) return this.leaveRoom();
     this.click();
+    this.toMap();
+    this.hostRoom?.setState({ intro: false, phase: "lobby", pausedBy: -1 });
+  }
+
+  private toMap() {
     this.clearTimers();
     this.sfx.stopMusic();
     hud.set({ screen: "map", result: null, chaos: null });
+    this.setNet({ peerLost: false });
     this.attract(hud.get().levelIndex);
+  }
+
+  // ------------------------------------------------------------ phòng online
+
+  /** Phòng đã vào xong (bắt tay xong với chủ phòng, hoặc mình là chủ phòng đã mở kênh). */
+  private get joined() {
+    return this.room?.status === "open" ? this.room : null;
+  }
+
+  /** Phòng mà mình đang làm chủ, nếu có. */
+  private get hostRoom() {
+    const room = this.joined;
+    return room?.role === "host" && hud.get().mode === "online" ? room : null;
+  }
+
+  /** Mình có quyền chọn màn, bắt đầu, chơi lại không. Chơi một máy thì luôn có; online thì chỉ chủ phòng. */
+  private canLead() {
+    return hud.get().mode !== "online" || this.hostRoom !== null;
+  }
+
+  private setNet(patch: Partial<NetHud>) {
+    const prev = hud.get().net;
+    const next = { ...prev, ...patch };
+    for (const k of Object.keys(next) as (keyof NetHud)[]) {
+      if (next[k] !== prev[k]) {
+        hud.set({ net: next });
+        return;
+      }
+    }
+  }
+
+  /** Chép những gì menu cần biết từ `Room` sang kho HUD. */
+  private syncNet() {
+    const room = this.room;
+    if (!room || room.status === "closed") return;
+    const prev = hud.get().net;
+    const skins = room.state.skins;
+    const skinsChanged = prev.skins[0] !== skins[0] || prev.skins[1] !== skins[1];
+    const peerChanged = prev.peer !== room.peer;
+    this.setNet({
+      status: room.status,
+      role: room.role,
+      code: room.code,
+      peer: room.peer,
+      skins: skinsChanged ? skins : prev.skins,
+      rtt: room.rtt,
+      linkDown: room.linkDown,
+      waiting: room.waiting,
+      pausedBy: room.state.pausedBy,
+    });
+    // Có người vào, rời, hoặc đổi đầu bếp lúc đang ở menu: dựng lại bếp nền cho đúng người.
+    const screen = hud.get().screen;
+    const idle = screen === "menu" || screen === "map" || screen === "intro";
+    if (idle && room.status === "open" && (skinsChanged || peerChanged)) this.attract(hud.get().levelIndex);
+  }
+
+  createRoom() {
+    this.click();
+    void this.enterRoom("host", makeRoomCode());
+  }
+
+  joinRoom(raw: string) {
+    this.click();
+    const code = normalizeRoomCode(raw);
+    if (!code) {
+      hud.set({ net: { ...NET_OFF, error: "Mã phòng gồm 5 chữ và số, ví dụ K7QXM." } });
+      return;
+    }
+    void this.enterRoom("guest", code);
+  }
+
+  leaveRoom() {
+    this.click();
+    const inGame = hud.get().screen !== "menu" && hud.get().screen !== "map";
+    this.dropRoom();
+    hud.set({ net: NET_OFF });
+    if (inGame) this.toMap();
+    else this.attract(hud.get().levelIndex);
+  }
+
+  private async makeTransport(code: string): Promise<Transport> {
+    const topic = roomTopic(code);
+    // `?net=local`: thử nghiệm giữa hai tab cùng máy, không cần mạng.
+    if (new URLSearchParams(window.location.search).get("net") === "local") return new LocalTransport(topic);
+    const { SupabaseTransport } = await import("../net/supabase");
+    return new SupabaseTransport(topic);
+  }
+
+  private async enterRoom(role: Role, code: string) {
+    if (this.room || hud.get().net.status !== "off") return;
+    const s = hud.get();
+    const ticket = ++this.roomTicket;
+    hud.set({ net: { ...NET_OFF, status: "connecting", role, code } });
+    let transport: Transport;
+    try {
+      transport = await this.makeTransport(code);
+    } catch (e) {
+      console.error(e);
+      if (ticket === this.roomTicket) hud.set({ net: { ...NET_OFF, error: CLOSE_TEXT.error } });
+      return;
+    }
+    if (ticket !== this.roomTicket || this.disposed) return;
+    const room = new Room({
+      role,
+      code,
+      transport,
+      skin: s.skins[0],
+      skins: CHEF_SKINS,
+      level: s.levelIndex,
+      hooks: {
+        change: () => this.syncNet(),
+        state: (next, prev) => this.onRoomState(next, prev),
+        peer: (present) => this.onPeer(present),
+        input: (round, d) => {
+          if (round === this.round) this.remote.receive(d);
+        },
+        snap: (msg) => this.onSnap(msg),
+        pause: (on) => this.onPauseRequest(on),
+        closed: (reason) => this.onRoomClosed(reason),
+      },
+    });
+    this.room = room;
+    this.round = 0;
+    this.finishedRound = -1;
+    await room.open();
+  }
+
+  /** Rời phòng (nếu đang ở trong) và dọn mọi thứ thuộc về trận online. */
+  private dropRoom() {
+    this.roomTicket++;
+    const room = this.room;
+    this.room = null;
+    room?.leave();
+    this.view = null;
+    this.pendingSnap = null;
+    this.inbox = [];
+    this.outbox = [];
+  }
+
+  private onRoomClosed(reason: CloseReason) {
+    const wasIn = reason === "host-left" || reason === "host-lost";
+    const screen = hud.get().screen;
+    this.dropRoom();
+    hud.set({ net: { ...NET_OFF, [wasIn ? "notice" : "error"]: CLOSE_TEXT[reason] } });
+    if (!wasIn) return;
+    // Chủ phòng không còn: trận (nếu đang chơi) dừng lại, về bản đồ.
+    this.sfx.play("nope");
+    if (screen === "menu") this.attract(hud.get().levelIndex);
+    else this.toMap();
+  }
+
+  /** (Chủ phòng) khách vừa vào hoặc vừa mất. */
+  private onPeer(present: boolean) {
+    const room = this.hostRoom;
+    if (!room) return;
+    const screen = hud.get().screen;
+    const sim = this.sim;
+    // Dù khách vừa mất, vừa có tín hiệu lại hay vừa vào lại từ đầu, bộ đếm phím của họ không còn nối
+    // tiếp được nữa: lấy tin kế tiếp làm mốc, không bấm hộ phím nào.
+    this.remote.resync();
+    if (present) {
+      this.sfx.play("order");
+      // Khách vào (lại) giữa trận: gửi ngay một snapshot để bên kia thấy căn bếp hiện tại.
+      if (sim && (screen === "playing" || screen === "paused")) this.sendSnap(sim);
+      return;
+    }
+    if (screen === "countdown") {
+      // Chưa kịp nấu gì: hủy trận, về bản đồ chờ người khác.
+      this.sfx.play("nope");
+      this.toMap();
+      room.setState({ intro: false, phase: "lobby", pausedBy: -1 });
+    } else if (screen === "playing") {
+      this.pause(-1);
+      this.setNet({ peerLost: true });
+    } else if (screen === "paused") {
+      room.setState({ pausedBy: -1 });
+      this.setNet({ peerLost: true });
+    }
+  }
+
+  /** (Chủ phòng) khách đã rớt mạng: chơi nốt màn một mình. Đầu bếp của khách đứng nghỉ, thả đồ đang cầm. */
+  continueSolo() {
+    if (!this.hostRoom || !this.sim) return;
+    this.sim.benchChef(1);
+    this.resume();
+  }
+
+  /** (Chủ phòng) khách xin tạm dừng hoặc chơi tiếp. */
+  private onPauseRequest(on: boolean) {
+    const room = this.hostRoom;
+    if (!room) return;
+    const screen = hud.get().screen;
+    if (on && screen === "playing") this.pause(1);
+    else if (!on && screen === "paused" && room.state.pausedBy === 1) this.resume();
+  }
+
+  /** (Khách) chủ phòng vừa đổi trạng thái phòng: màn hình của mình đi theo. */
+  private onRoomState(next: RoomState, prev: RoomState | null) {
+    const room = this.joined;
+    if (!room || room.role !== "guest") return;
+    const level = Math.max(0, Math.min(LEVELS.length - 1, Math.round(next.level)));
+    const s = hud.get();
+    const inGame = s.screen === "countdown" || s.screen === "playing" || s.screen === "paused";
+    const live = next.phase === "countdown" || next.phase === "play" || next.phase === "paused";
+
+    if (live && next.round !== this.round) {
+      // Trận mới, hoặc mình vừa vào phòng khi trận đang diễn ra.
+      this.round = next.round;
+      this.sfx.unlock();
+      this.sfx.stopMusic();
+      hud.set({ levelIndex: level, net: { ...hud.get().net, skins: next.skins } });
+      this.beginRound(next.seed, next.phase === "countdown" && prev !== null);
+      if (next.phase === "paused") this.guestPause();
+      return;
+    }
+
+    if (live) {
+      if (next.phase === "paused" && s.screen === "playing") this.guestPause();
+      else if (next.phase === "play" && s.screen === "paused") {
+        this.input.flush();
+        this.input.enabled = true;
+        this.sfx.startMusic();
+        hud.set({ screen: "playing" });
+      }
+      return;
+    }
+
+    if (next.phase === "results" && next.round === this.round) {
+      // Bình thường snapshot cuối đã tới trước tin này. Nếu nó rớt, chấm điểm với những gì đang có.
+      this.drainSnap();
+      if (this.sim && inGame && this.finishedRound !== this.round) this.finish(this.sim);
+      if (hud.get().screen === "results") return;
+    }
+
+    // Phòng chờ: xem bản đồ hoặc thẻ giới thiệu màn mà chủ phòng đang mở.
+    const screen = next.intro && next.phase === "lobby" ? "intro" : "map";
+    const moved = s.levelIndex !== level || s.screen !== screen;
+    if (inGame || s.screen === "results") {
+      this.clearTimers();
+      this.sfx.stopMusic();
+    }
+    hud.set({ levelIndex: level, screen, result: null, chaos: null });
+    if (moved || inGame) this.attract(level);
+  }
+
+  private guestPause() {
+    this.input.enabled = false;
+    this.sfx.stopMusic();
+    this.sfx.setSizzle(0);
+    hud.set({ screen: "paused" });
+  }
+
+  /** (Khách) snapshot vừa tới. Chỉ cất đi; vòng lặp sẽ chép vào Sim ở khung hình kế tiếp. */
+  private onSnap(msg: SnapMsg) {
+    if (msg.r !== this.round || !this.view) return;
+    for (const e of msg.ev) this.inbox.push(e);
+    // Tab bị ẩn lâu thì sự kiện dồn lại: giữ phần mới nhất, đừng phát cả trăm tiếng một lúc.
+    if (this.inbox.length > 60) this.inbox.splice(0, this.inbox.length - 60);
+    // Snapshot tới sai thứ tự: giữ cái mới nhất, đừng để căn bếp giật lùi về quá khứ.
+    const at = Number((msg.d as { e?: unknown }).e);
+    if (at < this.snapAt) return;
+    if (Number.isFinite(at)) this.snapAt = at;
+    this.pendingSnap = msg;
+  }
+
+  /** (Khách) chép snapshot mới nhất vào Sim rồi phát các sự kiện đi kèm. */
+  private drainSnap() {
+    const view = this.view;
+    const sim = this.sim;
+    if (!view || !sim) return;
+    const msg = this.pendingSnap;
+    this.pendingSnap = null;
+    const events = this.inbox;
+    this.inbox = [];
+    try {
+      if (msg) view.apply(msg.d, msg.a);
+      // Tiếng lướt của mình đã phát ngay lúc bấm (dự đoán), không phát lại lần nữa.
+      const mine = view.me;
+      this.onEvents(
+        events.filter((e) => e.type !== "end" && !(e.type === "dash" && e.chef === mine)),
+        sim,
+      );
+    } catch (e) {
+      // Tin hỏng hoặc không khớp màn đang chơi: bỏ qua, snapshot kế tiếp sẽ tự sửa.
+      console.warn("Bỏ qua một snapshot không đọc được", e);
+    }
+    if (sim.over && this.finishedRound !== this.round) this.finish(sim);
+  }
+
+  /** (Chủ phòng) gửi trạng thái hiện tại cùng các sự kiện từ lần gửi trước. */
+  private sendSnap(sim: Sim) {
+    const room = this.hostRoom;
+    if (!room) return;
+    room.sendSnap(this.round, this.remote.ack, encodeSnapshot(sim), this.outbox);
+    this.outbox = [];
   }
 
   toggleMute() {
@@ -221,6 +642,11 @@ export class Game {
 
   private onVisibility = () => {
     if (document.hidden && hud.get().screen === "playing") this.togglePause();
+  };
+
+  private onPageHide = () => {
+    // Đóng tab hoặc tải lại trang: báo cho người kia biết ngay thay vì để họ chờ hết thời gian im lặng.
+    this.room?.leave();
   };
 
   private clearTimers() {
@@ -253,31 +679,18 @@ export class Game {
       }
       if (this.countdown <= 0) {
         hud.set({ screen: "playing", countdown: -1 });
+        this.hostRoom?.setState({ phase: "play" });
         this.input.flush();
         this.input.enabled = true;
         this.sfx.startMusic();
       }
     }
 
+    if (this.view && sim && (screen === "countdown" || screen === "paused")) this.drainSnap();
+
     if (screen === "playing" && sim) {
-      this.acc += dt;
-      let first = true;
-      let inputs: ChefInput[] = [];
-      while (this.acc >= STEP) {
-        if (first) {
-          inputs = sim.chefs.map((c) => this.input.read(c.id));
-          first = false;
-        } else {
-          inputs = inputs.map((i) => ({ ...i, grab: false, work: false, dash: false }));
-        }
-        sim.step(STEP, inputs);
-        this.acc -= STEP;
-        if (sim.events.length) {
-          this.onEvents(sim.events, sim);
-          sim.events.length = 0;
-        }
-        if (sim.over) break;
-      }
+      if (this.view) this.guestFrame(sim, this.view, dt);
+      else this.simFrame(sim, dt);
       this.ambient(sim, dt);
     }
 
@@ -292,6 +705,66 @@ export class Game {
       this.pushHud();
     }
   };
+
+  /** Chạy luật chơi: dùng cho chơi một máy và cho chủ phòng online. */
+  private simFrame(sim: Sim, dt: number) {
+    const host = this.hostRoom;
+    this.acc += dt;
+    let first = true;
+    let local: ChefInput[] = [];
+    while (this.acc >= STEP) {
+      if (first) {
+        // Online mỗi người một bàn phím: máy này chỉ đọc phím của đầu bếp số 0.
+        local = host ? [this.input.read(0)] : sim.chefs.map((c) => this.input.read(c.id));
+        first = false;
+      } else {
+        local = local.map(noEdges);
+      }
+      sim.step(STEP, host ? [local[0], this.remote.read()] : local);
+      this.acc -= STEP;
+      if (sim.events.length) {
+        if (host?.peer) this.outbox.push(...sim.events);
+        this.onEvents(sim.events, sim);
+        sim.events.length = 0;
+      }
+      if (sim.over) break;
+    }
+    // Màn vừa kết thúc thì finish() đã tự gửi snapshot cuối cùng.
+    if (!host || sim.over) return;
+    this.snapT += dt;
+    if (this.snapT >= SNAP_DT) {
+      // Giữ lại phần dư để nhịp gửi trung bình đúng bằng SNAP_HZ dù khung hình dài ngắn thế nào.
+      this.snapT = Math.min(this.snapT - SNAP_DT, SNAP_DT);
+      this.sendSnap(sim);
+    }
+  }
+
+  /** Máy khách online: không chạy luật chơi, chỉ dự đoán bước đi của mình và vẽ theo snapshot. */
+  private guestFrame(sim: Sim, view: GuestView, dt: number) {
+    this.drainSnap();
+    if (hud.get().screen !== "playing") return;
+    this.acc += dt;
+    this.sendDt += dt;
+    if (this.acc >= STEP) {
+      const input = this.input.read(0);
+      // Gửi kèm thứ mình đang nhắm trên màn hình này, để cú bấm có kết quả đúng như gợi ý mình thấy.
+      const wire = this.sender.update(input, view.tick, this.sendDt, sim.chefs[view.me]?.target ?? null);
+      this.sendDt = 0;
+      if (wire) this.room?.sendInput(this.round, wire);
+      let first = true;
+      while (this.acc >= STEP) {
+        view.predict(first ? input : noEdges(input), STEP);
+        first = false;
+        this.acc -= STEP;
+      }
+      // Bước dự đoán chỉ có thể phát ra sự kiện "lướt": cho nghe và thấy ngay, khỏi chờ chủ phòng.
+      if (sim.events.length) {
+        this.onEvents(sim.events, sim);
+        sim.events.length = 0;
+      }
+    }
+    view.frame(dt);
+  }
 
   private pushHud() {
     const sim = this.sim;
@@ -309,9 +782,11 @@ export class Game {
   private updatePrompts(sim: Sim | null, active: boolean) {
     const mode = hud.get().mode;
     if (!sim) return;
+    // Online: chỉ hiện gợi ý phím cho đầu bếp của máy này.
+    const me = mode === "online" ? (this.joined?.seat ?? 0) : -1;
     sim.chefs.forEach((chef, i) => {
       const parts: [string, string][] = [];
-      if (active) {
+      if (active && (me < 0 || i === me)) {
         const keys = keyLabels(mode, i);
         if (chef.promptGrab) parts.push([keys.grab, chef.promptGrab]);
         if (chef.promptWork) parts.push([keys.work, chef.promptWork]);
@@ -367,7 +842,7 @@ export class Game {
         case "nope": {
           this.sfx.play("nope");
           const c = sim.chefs[e.chef];
-          if (e.msg) this.overlay.float(e.msg, c.x, 2.4, c.z, "bad", 20);
+          if (e.msg && c) this.overlay.float(e.msg, c.x, 2.4, c.z, "bad", 20);
           break;
         }
         case "chop":
@@ -392,7 +867,7 @@ export class Game {
         case "burn": {
           this.sfx.play("burn");
           const s = sim.stations[e.station];
-          this.overlay.float("Khét rồi!", s.c + 0.5, 2.0, s.r + 0.5, "bad", 22);
+          if (s) this.overlay.float("Khét rồi!", s.c + 0.5, 2.0, s.r + 0.5, "bad", 22);
           break;
         }
         case "serve": {
@@ -451,6 +926,9 @@ export class Game {
   }
 
   private finish(sim: Sim) {
+    this.finishedRound = this.round;
+    // Gửi snapshot cuối TRƯỚC khi báo "hết màn", để khách chấm điểm trên đúng trạng thái chốt.
+    this.sendSnap(sim);
     this.input.enabled = false;
     this.sfx.stopMusic();
     this.sfx.setSizzle(0);
@@ -459,11 +937,12 @@ export class Game {
     const s = hud.get();
     const level = sim.level;
     const stars = sim.starsFor(sim.score);
-    const prev = s.progress[s.mode][level.id];
+    const key = recordKey(s.mode);
+    const prev = s.progress[key][level.id];
     const best = Math.max(prev?.best ?? 0, sim.score);
     const progress = {
       ...s.progress,
-      [s.mode]: { ...s.progress[s.mode], [level.id]: { stars: Math.max(prev?.stars ?? 0, stars), best } },
+      [key]: { ...s.progress[key], [level.id]: { stars: Math.max(prev?.stars ?? 0, stars), best } },
     };
     const result: Result = {
       score: sim.score,
@@ -480,6 +959,7 @@ export class Game {
     };
     hud.set({ screen: "results", result, progress, chaos: null });
     this.persist();
+    this.hostRoom?.setState({ phase: "results", pausedBy: -1 });
     for (let i = 0; i < stars; i++) {
       this.timers.push(setTimeout(() => this.sfx.play("star", i), 900 + i * 420));
     }
@@ -490,11 +970,13 @@ export class Game {
 
   dispose() {
     this.disposed = true;
+    this.dropRoom();
     cancelAnimationFrame(this.raf);
     this.clearTimers();
     this.observer.disconnect();
     this.input.detach();
     document.removeEventListener("visibilitychange", this.onVisibility);
+    window.removeEventListener("pagehide", this.onPageHide);
     this.overlay.clear();
     this.sfx.dispose();
     this.stage.dispose();

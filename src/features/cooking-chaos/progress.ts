@@ -28,7 +28,7 @@ export function loadSave(): SaveData {
         solo: { ...(data.progress?.solo ?? {}) },
         duo: { ...(data.progress?.duo ?? {}) },
       },
-      mode: data.mode === "duo" ? "duo" : "solo",
+      mode: data.mode === "duo" || data.mode === "online" ? data.mode : "solo",
       skins: Array.isArray(data.skins) && data.skins.length === 2 ? [String(data.skins[0]), String(data.skins[1])] : base.skins,
       muted: Boolean(data.muted),
     };
