@@ -46,13 +46,34 @@ export function keyLabels(mode: Mode, player: number) {
   return player === 0 ? { grab: "E", work: "F", dash: "Shift" } : { grab: ".", work: "/", dash: "Shift ⇧" };
 }
 
+/**
+ * Chuột chỉ thuộc về người chơi 1: nút trái là phím Lấy, nút phải là phím Làm. Tay trái giữ WASD,
+ * tay phải cầm chuột, nên hợp nhất với chơi một mình và chơi online (mỗi người một máy).
+ */
+export function mouseLabels(player: number) {
+  return player === 0 ? { grab: "Chuột trái", work: "Chuột phải" } : null;
+}
+
 const BLOCKED = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "Slash", "Quote"]);
+
+/** Sau khi màn dừng vẫn chặn menu chuột phải thêm chừng này mili giây, kẻo cú bấm cuối bật menu đè lên bảng kết quả. */
+const MENU_GRACE = 500;
+
+type Target = EventTarget | null;
+
+/** Nút bấm, đường dẫn, ô nhập: bấm chuột vào đó là dùng giao diện chứ không phải ra lệnh cho đầu bếp. */
+function isControl(t: Target) {
+  const el = t as Partial<Element> | null;
+  return typeof el?.closest === "function" && el.closest("button, a, input, textarea, select, [role='button']") !== null;
+}
 
 export class Input {
   mode: Mode = "solo";
-  enabled = false;
   onPause: (() => void) | null = null;
   onMute: (() => void) | null = null;
+  private on = false;
+  private offAt = -Infinity;
+  private root: HTMLElement | null = null;
   private down = new Set<string>();
   private edges: Edges[] = [
     { grab: false, work: false, dash: false },
@@ -60,16 +81,37 @@ export class Input {
   ];
   private padPrev: boolean[][] = [[], []];
 
-  attach() {
+  /** Chỉ nhận phím và chuột khi đang nấu; ở menu, lúc tạm dừng hay hết màn thì tắt. */
+  get enabled() {
+    return this.on;
+  }
+
+  set enabled(value: boolean) {
+    if (this.on && !value) this.offAt = performance.now();
+    this.on = value;
+  }
+
+  /** `root` là khung của trò chơi: chuột bấm ngoài khung đó thì không tính. */
+  attach(root: HTMLElement | null = null) {
+    this.root = root;
     window.addEventListener("keydown", this.keydown);
     window.addEventListener("keyup", this.keyup);
     window.addEventListener("blur", this.blur);
+    window.addEventListener("pointerdown", this.pointerdown);
+    window.addEventListener("contextmenu", this.contextmenu);
   }
 
   detach() {
     window.removeEventListener("keydown", this.keydown);
     window.removeEventListener("keyup", this.keyup);
     window.removeEventListener("blur", this.blur);
+    window.removeEventListener("pointerdown", this.pointerdown);
+    window.removeEventListener("contextmenu", this.contextmenu);
+    this.root = null;
+  }
+
+  private inGame(t: Target) {
+    return !this.root || (t !== null && this.root.contains(t as Node));
   }
 
   private maps(): KeyMap[] {
@@ -104,6 +146,20 @@ export class Input {
 
   private blur = () => {
     this.down.clear();
+  };
+
+  /** Chuột của người chơi 1. Chạm tay và bút không tính: trò chơi chưa có cách di chuyển bằng cảm ứng. */
+  private pointerdown = (e: PointerEvent) => {
+    if (!this.enabled || (e.pointerType && e.pointerType !== "mouse")) return;
+    if (!this.inGame(e.target) || isControl(e.target)) return;
+    if (e.button === 0) this.edges[0].grab = true;
+    else if (e.button === 2) this.edges[0].work = true;
+  };
+
+  /** Chuột phải là phím Làm, nên trong lúc nấu không để trình duyệt bật menu chuột phải. */
+  private contextmenu = (e: MouseEvent) => {
+    const live = this.enabled || performance.now() - this.offAt < MENU_GRACE;
+    if (live && this.inGame(e.target)) e.preventDefault();
   };
 
   private any(codes: string[]) {
