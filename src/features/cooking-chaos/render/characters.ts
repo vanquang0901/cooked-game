@@ -1,5 +1,7 @@
 import * as THREE from "three";
+import { fuse } from "./fuse";
 import { at, ball, box, cone, cyl, group, torus } from "./kit";
+import { aimSleeve, buildNoel, type NoelLook } from "./noel";
 
 /**
  * Dàn nhân vật của Cooking Chaos: các con vật tròn trịa, tay rời khỏi thân
@@ -17,6 +19,10 @@ export interface SkinDef {
   belly: number;
   dark: number;
   inner: number;
+  /** Có mục này thì nhân vật là một bạn gấu mùa Noel: dáng và trang phục riêng, xem `noel.ts`. */
+  noel?: NoelLook;
+  /** Cỡ nhân vật lúc chơi so với đầu bếp thường (mặc định 1). Chỉ là hình: vùng va chạm không đổi. */
+  scale?: number;
 }
 
 export const SKINS: Record<string, SkinDef> = {
@@ -25,9 +31,33 @@ export const SKINS: Record<string, SkinDef> = {
   rabbit: { id: "rabbit", name: "Bông", title: "Thỏ trắng tỉ mỉ", species: "rabbit", fur: 0xf6efe6, belly: 0xffffff, dark: 0xd9cdbd, inner: 0xf7b6c2 },
   pig: { id: "pig", name: "Mỡ", title: "Heo hồng mê ăn", species: "pig", fur: 0xf6b4c0, belly: 0xfcdce2, dark: 0xe58a9c, inner: 0xe58a9c },
   raccoon: { id: "raccoon", name: "Chôm Chôm", title: "Gấu mèo chuyên chôm đồ", species: "raccoon", fur: 0x9a9aa6, belly: 0xe8e8ee, dark: 0x3a3a44, inner: 0x3a3a44 },
+  dudu: {
+    id: "dudu",
+    name: "Dudu",
+    title: "Gấu nâu ấm áp mùa Noel",
+    species: "bear",
+    fur: 0xe6b296,
+    belly: 0xf3d2b8,
+    dark: 0xb9805f,
+    inner: 0x4f2a24,
+    noel: { cheek: 0xffcc80, ear: 0xe6b296, earInner: 0x4f2a24, foot: 0xd6a184, tail: 0xd6a184, bow: false, lean: -1 },
+    scale: 1.2,
+  },
+  bubu: {
+    id: "bubu",
+    name: "Bubu",
+    title: "Gấu trúc nhí nhảnh Noel",
+    species: "bear",
+    fur: 0xfffaf4,
+    belly: 0xffffff,
+    dark: 0x4a2a26,
+    inner: 0x4a2a26,
+    noel: { cheek: 0xf8b4bb, ear: 0x4a2a26, earInner: null, foot: 0x4a2a26, tail: 0x4a2a26, bow: true, lean: 1 },
+    scale: 1.2,
+  },
 };
 
-export const CHEF_SKINS = ["cat", "frog", "rabbit", "pig"];
+export const CHEF_SKINS = ["cat", "frog", "rabbit", "pig", "dudu", "bubu"];
 export const PLAYER_COLORS = [0xee5a3a, 0x3d8bd6];
 export const PLAYER_CSS = ["#ee5a3a", "#3d8bd6"];
 
@@ -44,6 +74,10 @@ export interface Rig {
   hold: THREE.Object3D;
   tail: THREE.Object3D | null;
   ring: THREE.Mesh | null;
+  /** Chóp mũ rủ, đung đưa theo bước chân. Góc nghỉ nằm ở `userData.rest`. */
+  plume: THREE.Object3D | null;
+  /** Bàn tay có tay áo: mỗi khung hình phải xoay cho tay áo hướng về vai. */
+  sleeved: boolean;
 }
 
 export interface CharOpts {
@@ -56,8 +90,46 @@ export interface CharOpts {
 
 const EYE = 0x2b2220;
 
+/** Gắn điểm cầm đồ và vòng màu người chơi dưới chân, rồi bật đổ bóng cho cả nhân vật. */
+function finish(root: THREE.Group, color: number | undefined) {
+  const hold = new THREE.Object3D();
+  hold.position.set(0, 0.5, 0.46);
+  root.add(hold);
+
+  let ring: THREE.Mesh | null = null;
+  if (color !== undefined) {
+    ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.33, 0.42, 32),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, depthWrite: false }),
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.015;
+    ring.userData.noShadow = true;
+    root.add(ring);
+    const arrow = new THREE.Mesh(
+      new THREE.CircleGeometry(0.11, 3),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, depthWrite: false }),
+    );
+    arrow.rotation.set(-Math.PI / 2, 0, Math.PI / 6 + Math.PI);
+    arrow.position.set(0, 0.015, 0.5);
+    arrow.userData.noShadow = true;
+    root.add(arrow);
+  }
+
+  root.traverse((n) => {
+    if ((n as THREE.Mesh).isMesh && !n.userData.noShadow) n.castShadow = true;
+  });
+  return { hold, ring };
+}
+
 export function buildCharacter(skin: SkinDef, opts: CharOpts = {}): Rig {
   const root = new THREE.Group();
+  if (skin.noel) {
+    // Đôi gấu Noel mặc sẵn đồ của mình: không đội mũ bếp, không quàng khăn hay đeo tạp dề.
+    const parts = buildNoel(skin);
+    root.add(parts.body, parts.footL, parts.footR, parts.handL, parts.handR);
+    return { root, ...parts, ...finish(root, opts.ring), sleeved: true };
+  }
   const body = new THREE.Group();
   root.add(body);
 
@@ -203,34 +275,29 @@ export function buildCharacter(skin: SkinDef, opts: CharOpts = {}): Rig {
   const handR = at(ball(0.085, skin.fur, 1, 1, 1, 12), 0.33, 0.42, 0.05);
   root.add(handL, handR);
 
-  const hold = new THREE.Object3D();
-  hold.position.set(0, 0.5, 0.46);
-  root.add(hold);
+  return { root, body, head, handL, handR, footL, footR, eyes, tail, ...finish(root, opts.ring), plume: null, sleeved: false };
+}
 
-  let ring: THREE.Mesh | null = null;
-  if (opts.ring !== undefined) {
-    ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.33, 0.42, 32),
-      new THREE.MeshBasicMaterial({ color: opts.ring, transparent: true, opacity: 0.85, depthWrite: false }),
-    );
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.015;
-    ring.userData.noShadow = true;
-    root.add(ring);
-    const arrow = new THREE.Mesh(
-      new THREE.CircleGeometry(0.11, 3),
-      new THREE.MeshBasicMaterial({ color: opts.ring, transparent: true, opacity: 0.85, depthWrite: false }),
-    );
-    arrow.rotation.set(-Math.PI / 2, 0, Math.PI / 6 + Math.PI);
-    arrow.position.set(0, 0.015, 0.5);
-    arrow.userData.noShadow = true;
-    root.add(arrow);
+/**
+ * Gộp các khối tĩnh của nhân vật theo từng khớp chuyển động: mỗi mắt, đuôi, đầu (kèm tai, mũi, mũ) và thân.
+ * Một đầu bếp từ hơn ba chục lệnh vẽ còn khoảng mười, mà hoạt ảnh vẫn y nguyên.
+ */
+export function fuseRig(rig: Rig, extra = false): Rig {
+  // Mắt nằm lọt trong đầu nên bóng của nó luôn bị bóng đầu che: khỏi vẽ. Với nhân vật phụ (`extra`: khách ngồi bàn,
+  // tên trộm) thì tay chân nhỏ xíu cũng thôi đổ bóng, bóng của thân và đầu là đủ.
+  const dim = extra ? [...rig.eyes, rig.handL, rig.handR, rig.footL, rig.footR] : rig.eyes;
+  for (const part of dim) part.traverse((n) => void (n.castShadow = false));
+  for (const eye of rig.eyes) fuse(eye);
+  if (rig.tail) fuse(rig.tail);
+  if (rig.plume) fuse(rig.plume);
+  if (rig.sleeved) {
+    // Tay có tay áo là một cụm ba khối: gộp lại thành một.
+    fuse(rig.handL);
+    fuse(rig.handR);
   }
-
-  root.traverse((n) => {
-    if ((n as THREE.Mesh).isMesh && !n.userData.noShadow) n.castShadow = true;
-  });
-  return { root, body, head, handL, handR, footL, footR, eyes, hold, tail, ring };
+  fuse(rig.head, [...rig.eyes, rig.plume]);
+  fuse(rig.body, [rig.head, rig.tail]);
+  return rig;
 }
 
 export type Pose = "idle" | "carry" | "chop" | "wash" | "cheer" | "dizzy" | "sneak";
@@ -288,6 +355,8 @@ export class CharAnim {
     rig.footR.position.set(0.12, 0.055 + Math.max(0, -sw) * 0.07 * step, 0.03 - sw * 0.12 * step);
 
     // Tay: mỗi tư thế đặt một vị trí đích, rồi trượt mượt tới đó.
+    // Đôi gấu Noel đầu to hơn hẳn: giơ tay lên thì phải dang rộng hơn cho khỏi cắm vào đầu.
+    const wide = rig.sleeved ? 0.12 : 0;
     let lx = -0.33;
     let ly = 0.42 + bob;
     let lz = 0.05 - sw * 0.13 * step;
@@ -313,14 +382,14 @@ export class CharAnim {
       lz = 0.42 + Math.sin(t * 11) * 0.05;
       rz = 0.42 + Math.sin(t * 11 + 2) * 0.05;
     } else if (pose === "cheer") {
-      lx = -0.36;
-      rx = 0.36;
+      lx = -0.36 - wide;
+      rx = 0.36 + wide;
       ly = ry = 0.95 + Math.sin(t * 9) * 0.08;
       lz = rz = 0.02;
     } else if (pose === "dizzy") {
       ly = ry = 0.8;
-      lx = -0.4;
-      rx = 0.4;
+      lx = -0.4 - wide;
+      rx = 0.4 + wide;
     } else if (pose === "sneak") {
       lx = -0.16;
       rx = 0.16;
@@ -335,6 +404,15 @@ export class CharAnim {
 
     rig.head.rotation.set(pose === "cheer" ? -0.2 : 0, 0, moving ? -roll * 0.5 : Math.sin(t * 1.3) * 0.03);
     if (rig.tail) rig.tail.rotation.y = Math.sin(t * 4 + (moving ? this.phase : 0)) * 0.35;
+    if (rig.sleeved) {
+      aimSleeve(rig.handL, -0.17, 0.46 + bob);
+      aimSleeve(rig.handR, 0.17, 0.46 + bob);
+    }
+    if (rig.plume) {
+      // Chóp mũ đung đưa nhè nhẹ, lắc mạnh theo nhịp chân và khi reo mừng.
+      const swing = Math.sin(t * 2.6) * 0.07 + (moving ? sw * 0.22 : 0) + (pose === "cheer" ? Math.sin(t * 9) * 0.28 : 0);
+      rig.plume.rotation.z = (rig.plume.userData.rest as number) + swing;
+    }
 
     this.blink -= dt;
     const closed = this.blink < 0.1 || pose === "dizzy";

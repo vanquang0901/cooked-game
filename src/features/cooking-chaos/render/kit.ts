@@ -51,9 +51,12 @@ const toMat = (c: Color) => (typeof c === "number" ? mat(c) : c);
 
 export function box(w: number, h: number, d: number, color: Color, radius = 0.04) {
   const r = Math.min(radius, w / 2 - 0.001, h / 2 - 0.001, d / 2 - 0.001);
+  // Góc bo nhỏ chỉ rộng vài điểm ảnh trên màn hình: một nấc bo là đủ (108 tam giác thay vì 300),
+  // pháp tuyến vẫn được làm mượt nên ánh sáng trên góc trông vẫn tròn.
+  const seg = r <= 0.05 ? 1 : 2;
   const g =
     r > 0.004
-      ? geo(`rb|${w}|${h}|${d}|${r}`, () => new RoundedBoxGeometry(w, h, d, 2, r))
+      ? geo(`rb|${w}|${h}|${d}|${r}`, () => new RoundedBoxGeometry(w, h, d, seg, r))
       : geo(`b|${w}|${h}|${d}`, () => new THREE.BoxGeometry(w, h, d));
   return new THREE.Mesh(g, toMat(color));
 }

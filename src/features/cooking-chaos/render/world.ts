@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { TILE_VOID, type Sim } from "../sim/world";
 import type { LevelMood } from "../types";
+import { fuse } from "./fuse";
 import { PALETTE, at, ball, box, canvasTexture, cone, cyl, group, hash, shadows, torus, ui } from "./kit";
 import { buildStation, type StationView } from "./stations";
 import { THEMES } from "./themes";
@@ -65,9 +66,19 @@ export interface World {
   textures: THREE.Texture[];
 }
 
-/** Gộp mọi lưới tĩnh theo material: vài trăm khối trang trí thành chừng vài chục lệnh vẽ. */
+/**
+ * Gộp mọi lưới tĩnh: các khối một màu (gần như tất cả) thành hai lưới tô màu theo đỉnh, phần còn lại
+ * (biển hiệu, đèn lồng, kính...) gộp theo từng material. Vài trăm khối trang trí còn chừng mươi lệnh vẽ.
+ */
 export function bakeStatic(root: THREE.Object3D): THREE.Group {
+  const out = new THREE.Group();
+  shadows(root);
   root.updateMatrixWorld(true);
+  for (const mesh of fuse(root)) {
+    mesh.removeFromParent();
+    mesh.geometry.applyMatrix4(root.matrixWorld);
+    out.add(mesh);
+  }
   const buckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
   root.traverse((n) => {
     const m = n as THREE.Mesh;
@@ -79,7 +90,6 @@ export function bakeStatic(root: THREE.Object3D): THREE.Group {
     if (list) list.push(g);
     else buckets.set(key, [g]);
   });
-  const out = new THREE.Group();
   for (const [material, list] of buckets) {
     const merged = mergeGeometries(list, false);
     for (const g of list) g.dispose();
@@ -266,7 +276,9 @@ export function buildWorld(sim: Sim): World {
     }
     const s = v.station;
     v.move = { c: s.c, r: s.r, fromX: v.x, fromZ: v.z, fromRot: v.live.rotation.y, t: 1 };
+    // Trạm trên mâm xoay di chuyển cả khối: phần thân tĩnh của nó gộp lại thành một, hai lưới.
     root.add(shadows(v.fixed));
+    fuse(v.fixed);
   }
   // Mọi ô dùng chung một kiểu bệ: chỗ hai bệ kề nhau chồng lên nhau thì cùng màu, không bị nhấp nháy.
   for (const [c, r] of ring) {

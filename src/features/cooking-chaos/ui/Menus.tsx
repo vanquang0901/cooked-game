@@ -48,7 +48,8 @@ function ChefCard({ skin, label, color, onCycle }: { skin: string; label: string
           ‹
         </button>
       )}
-      <Art name={`chef:${def.id}`} size={54} />
+      {/* Ảnh to hơn khung thẻ: chân chạm đáy thẻ, đầu ló lên trên như miếng sticker, để nhìn rõ mặt mũi và trang phục. */}
+      <Art name={`chef:${def.id}`} size={76} className="-mb-1 -mt-6 self-end" />
       <div className="w-[128px] pr-1 leading-tight">
         <div className="text-[11px] font-extrabold uppercase tracking-wide" style={{ color }}>
           {label}

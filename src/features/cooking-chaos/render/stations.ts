@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { IngId, Station } from "../types";
 import { buildCleanPlate, buildIng } from "./food";
+import { fuse, fused } from "./fuse";
 import { PALETTE, at, ball, box, cyl, dome, group, hash, shadows, torus } from "./kit";
 import { counterBody, drawerFront, makeFire, stoveBody } from "./station-parts";
 import { buildLandWare, buildPrepStation } from "./stations-lands";
@@ -219,6 +220,7 @@ export function buildStation(s: Station): StationView {
           at(box(0.26, 0.012, 0.07, 0xffd447, 0.004), -0.085, 0, -0.06, 0, -0.75, 0),
           at(box(0.26, 0.012, 0.07, 0xffd447, 0.004), 0.085, 0, -0.06, 0, 0.75, 0),
         );
+        fuse(arrow);
         arrow.position.y = 0.914;
         arrow.userData.phase = i / 3;
         live.add(arrow);
@@ -266,7 +268,7 @@ export function buildStation(s: Station): StationView {
         hideDone: false,
       };
       // Chảo và nồi nhấc được khỏi bếp nên nằm ở phần `live`, không gộp vào lưới tĩnh.
-      view.vessel = shadows(buildVessel(s.ware!)!);
+      view.vessel = fused(`vessel:${s.ware}`, () => shadows(buildVessel(s.ware!)!));
       live.add(view.vessel);
       if (s.ware === "pan") {
         view.look = look;
@@ -311,6 +313,7 @@ export function buildStation(s: Station): StationView {
       for (let i = 0; i < 3; i++) {
         const p = group(cyl(0.2, 0.13, 0.035, PALETTE.plate, 20), at(ball(0.05, 0x9a6b3c, 1.3, 0.2, 1, 8), 0.03, 0.02, 0.02));
         at(p, -0.16 + i * 0.16, 0.83 + i * 0.015, 0.02 + (i % 2) * 0.06, 0.5, i, 0.25);
+        fuse(p);
         p.visible = false;
         live.add(p);
         view.sinkPlates.push(p);
@@ -335,7 +338,7 @@ export function buildStation(s: Station): StationView {
         fixed.add(at(cyl(0.022, 0.022, 0.3, PALETTE.woodDark, 6), x, 1.05, z), at(ball(0.035, PALETTE.woodLight, 1, 1, 1, 8), x, 1.21, z));
       }
       for (let i = 0; i < 6; i++) {
-        const p = at(buildCleanPlate(), 0, 0.93 + i * 0.045, 0);
+        const p = at(fused("rack-plate", buildCleanPlate), 0, 0.93 + i * 0.045, 0);
         live.add(p);
         view.rackPlates.push(p);
       }

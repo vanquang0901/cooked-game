@@ -13,10 +13,11 @@ import { bakeIcons } from "../render/icons";
 import { ui } from "../render/kit";
 import { Stage } from "../render/stage";
 import { Sim } from "../sim/world";
-import { NET_OFF, hud, recordKey, type Mode, type NetHud, type Result } from "../store";
+import { NET_OFF, hud, recordKey, type Mode, type NetHud, type Result, type Screen } from "../store";
 import type { ChefInput, LandId, SimEvent } from "../types";
 import { Input, keyLabels } from "./input";
 import { Overlay } from "./overlay";
+import { frameGap, frozen, targetFps } from "./pacing";
 
 const STEP = 1 / 60;
 const COUNTDOWN = 3.4;
@@ -48,6 +49,10 @@ export class Game {
   private save: SaveData;
   private raf = 0;
   private last = 0;
+  /** Màn hình của khung hình vừa vẽ, để biết lúc nào vừa chuyển màn. */
+  private paced: Screen = "boot";
+  /** Theo dõi tỉ lệ điểm ảnh của màn hình: nó đổi khi kéo cửa sổ sang màn khác hoặc phóng to trang. */
+  private dprQuery: MediaQueryList | null = null;
   private acc = 0;
   private hudT = 0;
   private alarmT = 0;
@@ -102,7 +107,7 @@ export class Game {
 
     this.observer = new ResizeObserver(() => this.resize());
     this.observer.observe(host);
-    this.resize();
+    this.watchDpr();
 
     hud.set({
       icons: icons.url,
@@ -686,15 +691,30 @@ export class Game {
     this.stage.resize(r.width, r.height);
   }
 
+  /** Tính lại cỡ khung vẽ mỗi khi tỉ lệ điểm ảnh đổi, rồi chờ lần đổi kế tiếp. */
+  private watchDpr = () => {
+    this.dprQuery?.removeEventListener("change", this.watchDpr);
+    this.dprQuery = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    this.dprQuery.addEventListener("change", this.watchDpr);
+    this.resize();
+  };
+
   // --------------------------------------------------------------- vòng lặp
 
   private loop = (now: number) => {
     if (this.disposed) return;
     this.raf = requestAnimationFrame(this.loop);
-    const dt = Math.min(0.1, Math.max(0, (now - this.last) / 1000));
-    this.last = now;
     const screen = hud.get().screen;
+    const gap = now - this.last;
+    // Màn hình tần số cao gọi vòng lặp dày hơn mức game cần: bỏ qua lượt thừa cho máy đỡ nóng.
+    if (screen === this.paced && gap < frameGap(targetFps(screen))) return;
+    let dt = Math.min(0.1, Math.max(0, gap / 1000));
+    // Vừa chuyển màn thì vẽ ngay, và không để quãng nghỉ dài của màn vẽ thưa dồn vào màn mới.
+    if (screen !== this.paced) dt = Math.min(dt, STEP);
+    this.paced = screen;
+    this.last = now;
     const sim = this.sim;
+    const still = frozen(screen);
 
     if (screen === "countdown") {
       const before = Math.ceil(this.countdown - 0.4);
@@ -722,9 +742,9 @@ export class Game {
     }
 
     const idle = screen === "menu" || screen === "lands" || screen === "map" || screen === "intro";
-    this.stage.frame(dt, sim, { idle });
+    this.stage.frame(still ? 0 : dt, sim, { idle });
     this.updatePrompts(sim, screen === "playing");
-    this.overlay.update(dt, (x, y, z) => this.stage.project(x, y, z));
+    this.overlay.update(still ? 0 : dt, (x, y, z) => this.stage.project(x, y, z));
 
     this.hudT -= dt;
     if (this.hudT <= 0 && sim && (screen === "playing" || screen === "countdown")) {
@@ -1076,6 +1096,7 @@ export class Game {
     cancelAnimationFrame(this.raf);
     this.clearTimers();
     this.observer.disconnect();
+    this.dprQuery?.removeEventListener("change", this.watchDpr);
     this.input.detach();
     document.removeEventListener("visibilitychange", this.onVisibility);
     window.removeEventListener("pagehide", this.onPageHide);

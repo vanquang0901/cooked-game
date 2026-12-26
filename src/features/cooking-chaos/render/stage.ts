@@ -2,12 +2,15 @@ import * as THREE from "three";
 import { INGS, WARES } from "../data/ingredients";
 import type { Sim } from "../sim/world";
 import type { Chef, Item, SimEvent } from "../types";
-import { CharAnim, PLAYER_COLORS, SKINS, buildCharacter, customerSkin, type Pose, type Rig } from "./characters";
+import { pixelRatioFor } from "./budget";
+import { CharAnim, PLAYER_COLORS, SKINS, buildCharacter, customerSkin, fuseRig, type Pose, type Rig } from "./characters";
 import { buildDish, buildIng, buildItem, itemKey } from "./food";
+import { dropFused, fused } from "./fuse";
 import type { IconSet } from "./icons";
 import { at, ball, canvasTexture, group, shadows } from "./kit";
 import { Particles } from "./particles";
 import { seatStation, stationRot, type StationView } from "./stations";
+import { buildHeart } from "./noel";
 import { VESSELS } from "./vessels";
 import { buildWorld, type Seat, type World } from "./world";
 
@@ -38,6 +41,20 @@ interface ChefView {
   /** Ba ngôi sao quay trên đầu lúc chóng mặt. */
   stars: THREE.Group;
 }
+
+/** Một trái tim đang bay lên giữa Dudu và Bubu. */
+interface Heart {
+  obj: THREE.Object3D;
+  t: number;
+  life: number;
+  x: number;
+  z: number;
+  sway: number;
+  size: number;
+}
+
+/** Dudu và Bubu đứng gần nhau trong khoảng này (ô) thì thả tim. */
+const LOVE_RANGE = 1.3;
 
 /** Thời gian một trạm trên mâm xoay nhảy sang ô mới (giây). */
 const HOP_TIME = 0.5;
@@ -78,6 +95,9 @@ export class Stage {
   private world: World | null = null;
   private dynamic = new THREE.Group();
   private chefs: ChefView[] = [];
+  private hearts: Heart[] = [];
+  private heartT = 0;
+  private cuddling = false;
   private thiefRig: Rig | null = null;
   private thiefAnim = new CharAnim();
   private thiefMark: THREE.Sprite | null = null;
@@ -103,6 +123,9 @@ export class Stage {
   private gridW = 11;
   private gridH = 6;
   private target = new THREE.Vector3();
+  /** Độ lệch camera của khung hình gần nhất (lắc lư ở màn chờ, rung khi có va chạm). */
+  private ox = 0;
+  private oy = 0;
   private tmp = new THREE.Vector3();
   private steamT = 0;
   private bellT = 0;
@@ -114,8 +137,8 @@ export class Stage {
     canvas: HTMLCanvasElement,
     private icons: IconSet,
   ) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+    // Không ép "high-performance": trên máy hai card đồ họa nó bật card rời, vừa nóng vừa hao pin, mà game không cần.
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.NoToneMapping;
@@ -138,7 +161,9 @@ export class Stage {
 
     sim.chefs.forEach((chef, i) => {
       const color = PLAYER_COLORS[i % PLAYER_COLORS.length];
-      const rig = buildCharacter(SKINS[chef.skin] ?? SKINS.cat, { hat: true, scarf: color, apron: true, ring: color });
+      const skin = SKINS[chef.skin] ?? SKINS.cat;
+      const rig = fuseRig(buildCharacter(skin, { hat: true, scarf: color, apron: true, ring: color }));
+      rig.root.scale.setScalar(skin.scale ?? 1);
       rig.root.position.set(chef.x, 0, chef.z);
       const light = new THREE.PointLight(0xffe2b0, 0, 5, 1.4);
       light.position.set(0, 1.5, 0.2);
@@ -163,7 +188,7 @@ export class Stage {
     });
     this.buildHazards(sim);
 
-    const thief = buildCharacter(SKINS.raccoon, { sack: true });
+    const thief = fuseRig(buildCharacter(SKINS.raccoon, { sack: true }), true);
     thief.root.visible = false;
     thief.root.scale.setScalar(0.92);
     this.dynamic.add(thief.root);
@@ -190,7 +215,7 @@ export class Stage {
     this.thiefMark = mark;
 
     world.seats.forEach((seat, i) => {
-      const rig = buildCharacter(customerSkin(i + sim.W), {});
+      const rig = fuseRig(buildCharacter(customerSkin(i + sim.W), {}), true);
       rig.root.position.set(seat.x, 0.16, seat.z);
       rig.root.rotation.y = seat.dir;
       rig.root.scale.setScalar(0.86);
@@ -221,7 +246,10 @@ export class Stage {
     }
     free(this.dynamic);
     this.dynamic.clear();
+    dropFused();
     this.chefs = [];
+    this.hearts = [];
+    this.cuddling = false;
     this.customers = [];
     this.items.clear();
     this.bars.clear();
@@ -239,8 +267,12 @@ export class Stage {
   resize(w: number, h: number) {
     this.w = Math.max(1, w);
     this.h = Math.max(1, h);
+    const ratio = pixelRatioFor(this.w, this.h, window.devicePixelRatio || 1);
+    if (ratio !== this.renderer.getPixelRatio()) this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(this.w, this.h, false);
     this.fit();
+    // Đổi cỡ làm khung vẽ bị xóa trắng: vẽ lại ngay, khỏi chờ tới khung hình kế (màn tạm dừng vẽ rất thưa).
+    this.renderer.render(this.scene, this.camera);
   }
 
   /** Đặt camera trực giao nhìn chếch xuống, vừa khít bếp cộng vỉa hè bên phải. */
@@ -258,10 +290,12 @@ export class Stage {
     this.camera.bottom = -halfH;
     this.target.set(W / 2 + 1.62, 0.5, H / 2 - 0.55);
     this.camera.updateProjectionMatrix();
-    this.aim(0, 0);
+    this.aim(this.ox, this.oy);
   }
 
   private aim(ox: number, oy: number) {
+    this.ox = ox;
+    this.oy = oy;
     const t = this.target;
     this.camera.position.set(t.x + ox, t.y + Math.sin(PITCH) * 40 + oy, t.z + Math.cos(PITCH) * 40);
     this.camera.lookAt(t.x + ox, t.y + oy, t.z);
@@ -357,7 +391,7 @@ export class Stage {
           if (c) {
             c.cheer = 1.6;
             if (c.dish) this.dynamic.remove(c.dish);
-            const dish = shadows(buildDish(e.recipe));
+            const dish = fused(`dish:${e.recipe}`, () => shadows(buildDish(e.recipe)));
             dish.scale.setScalar(0.8);
             const k = 0.45;
             dish.position.set(c.seat.tx + (c.seat.x - c.seat.tx) * k, 0.53, c.seat.tz + (c.seat.z - c.seat.tz) * k);
@@ -433,6 +467,7 @@ export class Stage {
     if (world && sim) {
       for (const v of this.items.values()) v.seen = false;
       this.syncChefs(sim, dt, opts.idle ?? false);
+      this.syncLove(sim, dt);
       this.syncStations(sim, dt);
       this.syncLoose(sim, dt);
       this.syncThief(sim, dt);
@@ -450,7 +485,8 @@ export class Stage {
     this.shake = Math.max(0, this.shake - dt * 1.8);
     const s = this.shake * this.shake * 0.5;
     const sway = opts.idle ? Math.sin(this.time * 0.25) * 0.35 : 0;
-    this.aim(sway + (Math.random() - 0.5) * s, (Math.random() - 0.5) * s);
+    // Đồng hồ đứng (tạm dừng) thì giữ nguyên góc máy, không rung ngẫu nhiên tiếp.
+    if (dt > 0) this.aim(sway + (Math.random() - 0.5) * s, (Math.random() - 0.5) * s);
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -464,7 +500,9 @@ export class Stage {
     const key = itemKey(item);
     if (v.key !== key) {
       v.obj.clear();
-      v.obj.add(shadows(buildItem(item)));
+      // Nước trong nồi đổi màu khi khét mà khóa hình dạng không ghi điều đó: thêm vào khóa của bản mẫu.
+      const burnt = item.kind === "ware" && item.cookState === "burnt" ? "|burnt" : "";
+      v.obj.add(fused(key + burnt, () => shadows(buildItem(item))));
       if (v.key) v.pop = 1;
       v.key = key;
     }
@@ -519,7 +557,7 @@ export class Stage {
       v.light.intensity = 10 * this.dark;
       v.stars.visible = sim.mods.dizzy && !idle;
       if (v.stars.visible) {
-        v.stars.position.set(root.position.x, 1.6 + Math.sin(this.time * 5) * 0.03, root.position.z);
+        v.stars.position.set(root.position.x, 1.6 * root.scale.y + Math.sin(this.time * 5) * 0.03, root.position.z);
         v.stars.rotation.y = this.time * 7 + i;
       }
 
@@ -743,7 +781,7 @@ export class Stage {
       v.contentsKey = key;
       v.wareContents.clear();
       s.contents.forEach((p, i) => {
-        const m = shadows(buildIng(p.ing, p.state), false, false);
+        const m = fused(`in:${p.ing}:${p.state}`, () => shadows(buildIng(p.ing, p.state), false, false));
         const a = (i / Math.max(1, n)) * Math.PI * 2 + 0.6;
         const r = n > 1 ? look.spread : 0;
         m.scale.setScalar(n > 1 ? look.many : look.one);
@@ -993,6 +1031,63 @@ export class Stage {
     for (const s of sim.shots) {
       const t = s.dist / s.range;
       this.showItem(s.item, s.x, 0.85 + Math.sin(Math.min(1, t) * Math.PI) * 0.55, s.z, this.time * 14, dt, true);
+    }
+  }
+
+  /** Điều bất ngờ nho nhỏ: Dudu và Bubu đứng cạnh nhau thì tim bay lên giữa hai bạn. */
+  private syncLove(sim: Sim, dt: number) {
+    const a = this.chefs[sim.chefs.findIndex((c) => c.skin === "dudu")];
+    const b = this.chefs[sim.chefs.findIndex((c) => c.skin === "bubu")];
+    let near = false;
+    if (a && b) {
+      const pa = a.rig.root.position;
+      const pb = b.rig.root.position;
+      near = Math.hypot(pa.x - pb.x, pa.z - pb.z) < LOVE_RANGE;
+      if (near && dt > 0) {
+        const x = (pa.x + pb.x) / 2;
+        const z = (pa.z + pb.z) / 2;
+        if (!this.cuddling) {
+          // Vừa chạm mặt: hai bạn nhún một cái mừng nhau.
+          a.anim.bounce();
+          b.anim.bounce();
+          this.sparkle(x, 1.7, z, 0xffb3c6, 6);
+          this.heartT = 0;
+        }
+        this.heartT -= dt;
+        if (this.heartT <= 0 && this.hearts.length < 7) {
+          this.heartT = 0.4 + Math.random() * 0.35;
+          const obj = fused("heart", buildHeart);
+          obj.scale.setScalar(0.001);
+          this.dynamic.add(obj);
+          this.hearts.push({
+            obj,
+            t: 0,
+            life: 1.5 + Math.random() * 0.4,
+            x: x + (Math.random() - 0.5) * 0.5,
+            z: z + (Math.random() - 0.5) * 0.2,
+            sway: Math.random() * 6,
+            size: 0.11 + Math.random() * 0.08,
+          });
+        }
+      }
+    }
+    this.cuddling = near;
+
+    for (let i = this.hearts.length - 1; i >= 0; i--) {
+      const h = this.hearts[i];
+      h.t += dt;
+      const k = h.t / h.life;
+      if (k >= 1) {
+        this.dynamic.remove(h.obj);
+        this.hearts.splice(i, 1);
+        continue;
+      }
+      // Phồng lên lúc xuất hiện, teo dần lúc tan; luôn quay mặt về phía máy quay.
+      const pop = k < 0.16 ? (k / 0.16) * (1.25 - 0.25 * (k / 0.16)) : k > 0.72 ? 1 - (k - 0.72) / 0.28 : 1;
+      h.obj.position.set(h.x + Math.sin(h.t * 3.1 + h.sway) * 0.1, 1.75 + k * (2 - k) * 0.95, h.z);
+      h.obj.quaternion.copy(this.camera.quaternion);
+      h.obj.rotateZ(Math.sin(h.t * 4.2 + h.sway) * 0.28);
+      h.obj.scale.setScalar(h.size * Math.max(0.001, pop));
     }
   }
 
