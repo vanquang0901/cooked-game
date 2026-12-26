@@ -1,7 +1,11 @@
 import * as THREE from "three";
-import { matchRecipe } from "../data/recipes";
-import type { IngId, IngState, Item, Portion, RecipeId } from "../types";
+import { RECIPES, matchRecipe } from "../data/recipes";
+import type { IngId, IngState, Item, Portion, RecipeId, WareItem } from "../types";
+import { buildLandDish } from "./dishes-lands";
+import { buildLandIng } from "./food-lands";
 import { PALETTE, at, ball, box, capsule, cone, cyl, dome, group, hash, torus } from "./kit";
+import { bowlBase, plateBase } from "./tableware";
+import { LIQUID_BURNT, VESSELS, buildVessel } from "./vessels";
 
 /**
  * Model món ăn và nguyên liệu, dựng hoàn toàn bằng khối cơ bản.
@@ -207,25 +211,13 @@ export function buildIng(ing: IngId, state: IngState): THREE.Group {
       return state === "cooked" ? riceDome() : riceSack();
     case "egg":
       return state === "cooked" ? friedEgg() : eggWhole();
+    default:
+      // Nguyên liệu của chín vùng đất mới nằm ở food-lands.ts.
+      return buildLandIng(ing, state) ?? burntLump();
   }
 }
 
 // ------------------------------------------------------------------- đĩa
-
-function plateBase(r = 0.27) {
-  return group(
-    at(cyl(r, r * 0.62, 0.04, PALETTE.plate, 28), 0, 0.02, 0),
-    at(torus(r - 0.012, 0.012, PALETTE.plateRim, Math.PI * 2, 32), 0, 0.04, 0, Math.PI / 2),
-    at(cyl(r * 0.66, r * 0.66, 0.006, 0xf2f2ea, 24), 0, 0.041, 0),
-  );
-}
-
-function bowlBase(r: number, h: number, color: number, rim: number) {
-  return group(
-    at(cyl(r, r * 0.55, h, color, 26), 0, h / 2, 0),
-    at(torus(r - 0.01, 0.016, rim, Math.PI * 2, 30), 0, h, 0, Math.PI / 2),
-  );
-}
 
 function dishGoi(withCucumber: boolean) {
   const g = bowlBase(0.25, 0.11, C.bowlWood, 0x8a5a33);
@@ -348,6 +340,9 @@ export function buildDish(id: RecipeId): THREE.Group {
       return dishComTam(true);
     case "pho":
       return dishPho();
+    default:
+      // Món của chín vùng đất mới nằm ở dishes-lands.ts; thiếu model thì bày tạm các phần lên đĩa.
+      return buildLandDish(id, { ing: buildIng, baguette: openBaguette }) ?? loosePlate(RECIPES[id].contents);
   }
 }
 
@@ -373,7 +368,11 @@ const SLOTS: [number, number][][] = [
 
 export function buildPlate(contents: Portion[]): THREE.Group {
   const recipe = matchRecipe(contents);
-  if (recipe) return buildDish(recipe);
+  return recipe ? buildDish(recipe) : loosePlate(contents);
+}
+
+/** Đĩa bày rời từng phần: dùng khi đồ trên đĩa chưa thành món nào. */
+function loosePlate(contents: Portion[]): THREE.Group {
   const g = plateBase();
   const slots = SLOTS[Math.min(contents.length, 4)];
   contents.slice(0, 4).forEach((p, i) => {
@@ -413,7 +412,30 @@ export function itemKey(item: Item): string {
       return `p:${item.contents.map((p) => `${p.ing}.${p.state}`).join(",")}`;
     case "dirty":
       return `d:${Math.min(item.count, 6)}`;
+    case "ware":
+      return `w:${item.ware}:${item.contents.map((p) => `${p.ing}.${p.state}`).join(",")}`;
   }
+}
+
+/** Nồi/chảo đã nhấc khỏi bếp, kèm đồ đang nằm bên trong. Gốc hình ở đáy nồi. */
+function buildWare(item: WareItem): THREE.Group {
+  const look = VESSELS[item.ware];
+  const body = buildVessel(item.ware);
+  if (!look || !body) return group();
+  const n = item.contents.length;
+  if (look.liquid) {
+    const color = item.cookState === "burnt" ? LIQUID_BURNT : n > 0 ? look.liquid.full : look.liquid.empty;
+    body.add(at(cyl(look.liquid.r, look.liquid.r, 0.02, color, 24), 0, look.liquid.y + 0.01, 0));
+  }
+  item.contents.forEach((p, i) => {
+    const m = buildIng(p.ing, p.state);
+    const a = (i / Math.max(1, n)) * Math.PI * 2 + 0.6;
+    const r = n > 1 ? look.spread : 0;
+    m.scale.setScalar(n > 1 ? look.many : look.one);
+    body.add(at(m, Math.cos(a) * r, look.y, Math.sin(a) * r, 0, i * 1.3, 0));
+  });
+  body.position.y = -look.base;
+  return group(body);
 }
 
 export function buildItem(item: Item): THREE.Group {
@@ -424,5 +446,7 @@ export function buildItem(item: Item): THREE.Group {
       return buildPlate(item.contents);
     case "dirty":
       return buildDirtyStack(item.count);
+    case "ware":
+      return buildWare(item);
   }
 }

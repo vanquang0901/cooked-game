@@ -1,13 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import { CHAOS_INFO, LEVELS } from "../data/levels";
+import { useEffect, useRef, useState } from "react";
+import { PREPS, WARES } from "../data/ingredients";
+import { LANDS, landLevels, landOf, levelPos, type LandDef } from "../data/lands";
+import { CHAOS_INFO, LEVELS, levelTools } from "../data/levels";
 import { RECIPES } from "../data/recipes";
 import { starsOf } from "../progress";
 import { SKINS } from "../render/characters";
 import { recordKey, useHud, type Mode } from "../store";
-import { Art, Btn, Coin, Controls, LockIcon, SoundButton, Star, Stars, prepSteps, useGame } from "./bits";
+import { Art, Btn, Coin, Controls, LockIcon, SoundButton, Star, Stars, grabHint, prepSteps, useGame, workHint } from "./bits";
 import s from "./chaos.module.css";
 
 const MODE_LABEL: Record<Mode, string> = { solo: "1 người", duo: "2 người chung máy", online: "2 người online" };
@@ -289,15 +291,117 @@ export function MainMenu() {
   );
 }
 
-const NODES: [number, number][] = [
-  [10, 68],
-  [29, 34],
-  [50, 66],
-  [71, 32],
-  [90, 62],
-];
+/** Vị trí các quán trên bản đồ vùng (% khung), theo số màn của vùng. */
+const NODES: Record<number, [number, number][]> = {
+  4: [
+    [12, 66],
+    [37, 34],
+    [63, 66],
+    [88, 34],
+  ],
+  5: [
+    [10, 68],
+    [29, 34],
+    [50, 66],
+    [71, 32],
+    [90, 62],
+  ],
+};
 
-/** Bản đồ "Phố Ẩm Thực": năm quán nối nhau bằng một con đường, mở khóa dần theo sao. */
+const toolName = (tool: LandDef["tool"]) => (tool in WARES ? WARES[tool as keyof typeof WARES].name : PREPS[tool as keyof typeof PREPS].name);
+
+/** Thẻ "cách nấu của vùng": hình dụng cụ đặc trưng và một câu dạy cách dùng. */
+function ToolCard({ land }: { land: LandDef }) {
+  return (
+    <div className="flex items-center gap-3 rounded-2xl border-[3px] bg-white px-3 py-2" style={{ borderColor: land.color }}>
+      <Art name={`station:${land.tool}`} size={76} className="-my-1" />
+      <div className="min-w-0 flex-1 leading-snug">
+        <div className="text-[12px] font-extrabold uppercase tracking-wide" style={{ color: land.color }}>
+          Cách nấu của vùng · {toolName(land.tool)}
+        </div>
+        <div className="text-[18px] font-extrabold leading-tight">{land.method}</div>
+        <div className="text-[14px] font-bold opacity-80">{land.how}</div>
+      </div>
+    </div>
+  );
+}
+
+/** Bản đồ hành trình: mười vùng đất từ Nam ra Bắc, mỗi vùng một thẻ. */
+export function LandMap() {
+  const game = useGame();
+  const progress = useHud((h) => h.progress);
+  const mode = useHud((h) => h.mode);
+  const current = useHud((h) => h.levelIndex);
+  const records = progress[recordKey(mode)];
+  const here = LEVELS[current].land;
+  const total = LEVELS.reduce((n, l) => n + (records[l.id]?.stars ?? 0), 0);
+  return (
+    <div className={s.scrim}>
+      <div className={`${s.paper} ${s.card} flex max-h-full w-full max-w-[1180px] flex-col gap-4 overflow-y-auto p-5`}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <Btn className="text-[16px]" onClick={() => game.backToMenu()}>
+              ‹ Về menu
+            </Btn>
+            <div>
+              <h2 className="m-0 text-[clamp(26px,3.2vw,38px)] font-extrabold leading-none">Hành trình ẩm thực</h2>
+              <div className="mt-1 text-[14px] font-bold opacity-75">Mười vùng đất từ Nam ra Bắc, mỗi nơi một cách nấu riêng</div>
+            </div>
+          </div>
+          <div className={`${s.pill} px-3 py-1.5 text-[18px]`}>
+            <Star on size={22} />
+            {total} / {LEVELS.length * 3}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          {LANDS.map((land, i) => {
+            const list = landLevels(land.id);
+            const stars = list.reduce((n, k) => n + (records[LEVELS[k].id]?.stars ?? 0), 0);
+            const done = list.filter((k) => starsOf(progress, LEVELS[k].id) > 0).length;
+            const isHere = land.id === here;
+            return (
+              <button
+                key={land.id}
+                type="button"
+                onClick={() => game.selectLand(land.id)}
+                className={`${s.land} flex flex-col overflow-hidden rounded-3xl border-[3px] border-[#5a3a22] bg-[#fffaf0] text-left`}
+                style={{ boxShadow: isHere ? `0 0 0 4px #ffd447, 0 6px 0 rgba(90,58,34,0.45)` : "0 6px 0 rgba(90,58,34,0.45)" }}
+                aria-label={`Vùng ${i + 1}: ${land.name}, ${land.place}. ${land.method}. ${stars} trên ${list.length * 3} sao`}
+              >
+                <span className="relative flex items-end justify-center px-2 pt-2" style={{ background: `linear-gradient(${land.scene[0]} 0%, ${land.scene[1]} 78%, ${land.scene[2]} 79%)` }}>
+                  <span className="absolute left-2 top-2 flex h-7 w-7 items-center justify-center rounded-full border-[3px] border-[#5a3a22] text-[14px] font-extrabold leading-none text-white" style={{ background: land.color }}>
+                    {i + 1}
+                  </span>
+                  <span className="absolute right-2 top-2 rounded-full bg-[rgba(255,250,240,0.9)] px-2 py-1 text-[11px] font-extrabold leading-none">{land.place}</span>
+                  <Art name={`station:${land.tool}`} size={86} className="-mb-1" />
+                  <Art name={`dish:${land.dish}`} size={66} className="-mb-1 -ml-5" />
+                </span>
+                <span className="flex flex-1 flex-col gap-1.5 border-t-[3px] border-[#5a3a22] px-2.5 pb-2.5 pt-2">
+                  <span className="text-[clamp(15px,1.4vw,18px)] font-extrabold leading-tight">{land.name}</span>
+                  <span className="self-start rounded-full px-2 py-1 text-[11px] font-extrabold leading-none text-white" style={{ background: land.color }}>
+                    {land.method}
+                  </span>
+                  <span className="mt-auto flex items-center justify-between gap-1 pt-1 text-[13px] font-extrabold leading-none">
+                    <span className="flex items-center gap-1">
+                      <Star on={stars > 0} size={16} />
+                      {stars}/{list.length * 3}
+                    </span>
+                    <span className="opacity-70">
+                      {done}/{list.length} màn
+                    </span>
+                  </span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Bản đồ một vùng đất: các quán nối nhau bằng một con đường, mở khóa dần theo sao. */
 export function WorldMap() {
   const game = useGame();
   const progress = useHud((h) => h.progress);
@@ -309,30 +413,47 @@ export function WorldMap() {
   // Online: chỉ chủ phòng chọn màn. Khách xem màn chủ phòng đang trỏ tới.
   const guest = mode === "online" && inRoom && role === "guest";
   const canPick = mode !== "online" || (inRoom && role === "host");
-  const total = LEVELS.reduce((n, l) => n + (records[l.id]?.stars ?? 0), 0);
-  const path = NODES.map(([x, y], i) => `${i === 0 ? "M" : "L"}${x * 10} ${y * 4.2}`).join(" ");
+  const land = landOf(LEVELS[current].land);
+  const list = landLevels(land.id);
+  const nodes = NODES[list.length] ?? NODES[4];
+  const total = list.reduce((n, i) => n + (records[LEVELS[i].id]?.stars ?? 0), 0);
+  const path = nodes.map(([x, y], i) => `${i === 0 ? "M" : "L"}${x * 10} ${y * 4.2}`).join(" ");
   return (
     <div className={s.scrim}>
       <div className={`${s.paper} ${s.card} flex max-h-full w-full max-w-[1040px] flex-col gap-4 overflow-y-auto p-5`}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <Btn className="text-[16px]" onClick={() => game.backToMenu()}>
-              ‹ Về menu
-            </Btn>
-            <h2 className="m-0 text-[clamp(26px,3.2vw,38px)] font-extrabold leading-none">Phố Ẩm Thực</h2>
+            {canPick ? (
+              <Btn className="text-[16px]" onClick={() => game.travel()}>
+                ‹ Vùng đất
+              </Btn>
+            ) : (
+              <Btn className="text-[16px]" onClick={() => game.backToMenu()}>
+                ‹ Về menu
+              </Btn>
+            )}
+            <div>
+              <h2 className="m-0 text-[clamp(26px,3.2vw,38px)] font-extrabold leading-none">{land.name}</h2>
+              <div className="mt-1 text-[14px] font-bold opacity-75">
+                {land.place} · {land.tagline}
+              </div>
+            </div>
           </div>
           <div className={`${s.pill} px-3 py-1.5 text-[18px]`}>
             <Star on size={22} />
-            {total} / {LEVELS.length * 3}
+            {total} / {list.length * 3}
           </div>
         </div>
 
-        <div className="relative aspect-[1000/420] min-h-[280px] w-full overflow-hidden rounded-3xl border-[3px] border-[#5a3a22] bg-[linear-gradient(#bfe6f5_0%,#d9f0e0_45%,#bfe0a0_46%,#a9d389_100%)]">
+        <div
+          className="relative aspect-[1000/420] min-h-[280px] w-full overflow-hidden rounded-3xl border-[3px] border-[#5a3a22]"
+          style={{ background: `linear-gradient(${land.scene[0]} 0%, #ffffff66 45%, ${land.scene[2]} 46%, ${land.scene[2]} 100%)` }}
+        >
           <svg viewBox="0 0 1000 420" preserveAspectRatio="none" className="absolute inset-0 h-full w-full" aria-hidden>
             <ellipse cx="170" cy="70" rx="80" ry="26" fill="#fff" opacity="0.8" />
             <ellipse cx="640" cy="52" rx="100" ry="24" fill="#fff" opacity="0.7" />
             <ellipse cx="880" cy="100" rx="60" ry="18" fill="#fff" opacity="0.7" />
-            <path d="M0 196 Q 180 150 340 196 T 700 190 T 1000 186 V 420 H 0 Z" fill="#9fd07f" opacity="0.6" />
+            <path d="M0 196 Q 180 150 340 196 T 700 190 T 1000 186 V 420 H 0 Z" fill={land.scene[1]} opacity="0.6" />
             <path d={path} fill="none" stroke="#8a5a33" strokeWidth="30" strokeLinecap="round" strokeLinejoin="round" />
             <path d={path} fill="none" stroke="#f3d9a4" strokeWidth="22" strokeLinecap="round" strokeLinejoin="round" />
             <path d={path} fill="none" stroke="#fff6e5" strokeWidth="4" strokeDasharray="2 18" strokeLinecap="round" strokeLinejoin="round" />
@@ -344,11 +465,12 @@ export function WorldMap() {
               </g>
             ))}
           </svg>
-          {LEVELS.map((level, i) => {
+          {list.map((i, k) => {
+            const level = LEVELS[i];
             // Khách có thể chưa mở khóa màn mà chủ phòng chọn: vẫn cho thấy màn đó.
-            const open = i === 0 || starsOf(progress, LEVELS[i - 1].id) > 0 || (guest && i === current);
+            const open = k === 0 || starsOf(progress, LEVELS[list[k - 1]].id) > 0 || (guest && i === current);
             const rec = records[level.id];
-            const [x, y] = NODES[i];
+            const [x, y] = nodes[k];
             const isCurrent = open && i === current;
             return (
               <button
@@ -358,15 +480,15 @@ export function WorldMap() {
                 onClick={() => game.selectLevel(i)}
                 className={`${s.node} absolute flex w-[clamp(104px,15%,150px)] -translate-x-1/2 -translate-y-1/2 flex-col items-center rounded-3xl`}
                 style={{ left: `${x}%`, top: `${y}%` }}
-                aria-label={open ? `Màn ${i + 1}: ${level.name}, ${rec?.stars ?? 0} sao` : `Màn ${i + 1}: chưa mở khóa`}
+                aria-label={open ? `Màn ${k + 1}: ${level.name}, ${rec?.stars ?? 0} sao` : `Màn ${k + 1}: chưa mở khóa`}
               >
                 <span
                   className={`relative flex aspect-square w-[72%] items-center justify-center rounded-full border-4 border-[#5a3a22] ${isCurrent ? s.pulse : ""}`}
                   style={{ background: open ? (isCurrent ? "#ffd447" : "#fffaf0") : "#d9cdb8", boxShadow: "0 6px 0 rgba(90,58,34,0.45)" }}
                 >
                   {open ? <Art name={`dish:${level.recipes[level.recipes.length - 1]}`} size="82%" /> : <LockIcon size={38} />}
-                  <span className="absolute -left-1 -top-1 flex h-7 w-7 items-center justify-center rounded-full border-[3px] border-[#5a3a22] bg-[#ee5a3a] text-[14px] font-extrabold leading-none text-white">
-                    {i + 1}
+                  <span className="absolute -left-1 -top-1 flex h-7 w-7 items-center justify-center rounded-full border-[3px] border-[#5a3a22] text-[14px] font-extrabold leading-none text-white" style={{ background: land.color }}>
+                    {k + 1}
                   </span>
                 </span>
                 <span className={`${s.pill} mt-1.5 flex-col !gap-0.5 px-2.5 py-1 text-center`} style={{ opacity: open ? 1 : 0.7 }}>
@@ -385,6 +507,7 @@ export function WorldMap() {
           })}
         </div>
 
+        <ToolCard land={land} />
         <Lobby />
       </div>
     </div>
@@ -398,16 +521,25 @@ export function LevelIntro() {
   const mode = useHud((h) => h.mode);
   const net = useHud((h) => h.net);
   const level = LEVELS[index];
+  const land = landOf(level.land);
+  const pos = levelPos(index);
+  const tools = levelTools(level);
   const k = mode === "solo" ? 1 : 1.4;
   const online = mode === "online";
   const guest = online && net.role === "guest";
+  // Nút "Vào bếp!" nhận focus ngay khi mở thẻ; trên màn hình thấp, trình duyệt sẽ cuộn thẻ xuống tận
+  // nút đó và giấu mất tên màn. Kéo về đầu để người chơi đọc từ trên xuống.
+  const paper = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    paper.current?.scrollTo(0, 0);
+  }, [index]);
   return (
-    <div className={s.scrim} role="dialog" aria-modal aria-label={`Màn ${index + 1}: ${level.name}`}>
-      <div className={`${s.paper} ${s.card} flex max-h-full w-full max-w-[860px] flex-col gap-4 overflow-y-auto p-6`}>
+    <div className={s.scrim} role="dialog" aria-modal aria-label={`${land.name}, màn ${pos + 1}: ${level.name}`}>
+      <div ref={paper} className={`${s.paper} ${s.card} flex max-h-full w-full max-w-[860px] flex-col gap-4 overflow-y-auto p-6`}>
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
-            <div className="text-[14px] font-extrabold uppercase tracking-wider text-[#ee5a3a]">
-              Màn {index + 1} · {Math.round(level.time / 60 * 10) / 10} phút
+            <div className="text-[14px] font-extrabold uppercase tracking-wider" style={{ color: land.color }}>
+              {land.name} · Màn {pos + 1} · {Math.round(level.time / 60 * 10) / 10} phút
             </div>
             <h2 className="m-0 text-[clamp(30px,4vw,44px)] font-extrabold leading-none">{level.name}</h2>
             <div className="mt-1 text-[17px] font-bold opacity-75">{level.tagline}</div>
@@ -428,6 +560,9 @@ export function LevelIntro() {
 
         <p className="m-0 rounded-2xl border-[3px] border-dashed border-[#ff9f43] bg-[#fff3dc] px-4 py-3 text-[16px] font-bold leading-snug">{level.tip}</p>
 
+        {/* Màn đầu của mỗi vùng dạy dụng cụ mới: cho người chơi thấy nó trước khi vào bếp. */}
+        {pos === 0 && <ToolCard land={land} />}
+
         <div className="grid gap-2.5 sm:grid-cols-2">
           {level.recipes.map((id) => {
             const r = RECIPES[id];
@@ -444,7 +579,7 @@ export function LevelIntro() {
                   </div>
                   <div className="mt-1 flex flex-wrap gap-x-2 gap-y-1">
                     {r.contents.map((p) => {
-                      const steps = prepSteps(p);
+                      const steps = prepSteps(p, tools.wares);
                       return (
                         <span key={p.ing} className="flex items-center gap-0.5 text-[12px] font-bold leading-none">
                           <Art name={`ing:${p.ing}:raw`} size={28} />
@@ -470,7 +605,7 @@ export function LevelIntro() {
           </div>
         )}
 
-        <Controls mode={mode} />
+        <Controls mode={mode} work={workHint(tools)} grab={grabHint(tools)} />
 
         {guest ? (
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -506,6 +641,9 @@ export function PauseMenu() {
   const game = useGame();
   const mode = useHud((h) => h.mode);
   const net = useHud((h) => h.net);
+  const tools = levelTools(LEVELS[useHud((h) => h.levelIndex)]);
+  const work = workHint(tools);
+  const grab = grabHint(tools);
   const online = mode === "online" && net.status === "open";
   const card = `${s.paper} ${s.card} flex max-h-full w-full max-w-[560px] flex-col gap-4 overflow-y-auto p-6`;
   const note = "m-0 rounded-2xl bg-[#fff3dc] px-4 py-3 text-center text-[16px] font-bold leading-snug";
@@ -552,7 +690,7 @@ export function PauseMenu() {
               {net.waiting ? "Đang chờ tín hiệu từ chủ phòng..." : net.pausedBy === 0 ? "Chủ phòng đang tạm dừng. Chờ chủ phòng bấm chơi tiếp nhé." : "Chờ chủ phòng cho chơi tiếp..."}
             </p>
           )}
-          <Controls mode={mode} />
+          <Controls mode={mode} work={work} grab={grab} />
           <div className="flex flex-col gap-3">
             {mine && (
               <Btn tone="primary" className="text-[24px]" onClick={() => game.resume()} autoFocus>
@@ -577,7 +715,7 @@ export function PauseMenu() {
             Bạn chơi vừa xin tạm dừng.
           </p>
         )}
-        <Controls mode={mode} />
+        <Controls mode={mode} work={work} grab={grab} />
         <div className="flex flex-col gap-3">
           <Btn tone="primary" className="text-[24px]" onClick={() => game.resume()} autoFocus>
             Tiếp tục
@@ -610,6 +748,7 @@ export function LevelResults() {
   // Online cần đủ hai người mới chơi tiếp được.
   const alone = online && !net.peer;
   const level = LEVELS[index];
+  const land = landOf(level.land);
   const stats: [string, string][] = [
     ["Đơn đã giao", String(r.served)],
     ["Đơn bị lỡ", String(r.failed)],
@@ -649,6 +788,11 @@ export function LevelResults() {
           ))}
         </dl>
         {r.stars === 0 && <div className="text-[14px] font-bold text-[#ee5a3a]">Cần ít nhất 1 sao để mở màn kế tiếp.</div>}
+        {r.landDone && (
+          <div className="rounded-2xl px-4 py-2 text-[15px] font-extrabold text-white" style={{ background: land.color }}>
+            Bạn đã nấu hết các quán ở {land.name}! Lên đường tới vùng đất khác thôi.
+          </div>
+        )}
         {guest ? (
           <div className="mt-1 flex w-full flex-wrap items-center justify-center gap-3">
             <Btn className="text-[17px]" onClick={() => game.leaveRoom()}>
@@ -665,12 +809,17 @@ export function LevelResults() {
               <Btn className="text-[17px]" onClick={() => game.quit()} autoFocus={alone}>
                 Bản đồ
               </Btn>
-              <Btn className="text-[17px]" onClick={() => game.retry()} autoFocus={!r.hasNext && !alone} disabled={alone}>
+              <Btn className="text-[17px]" onClick={() => game.retry()} autoFocus={!r.hasNext && !r.landDone && !alone} disabled={alone}>
                 Chơi lại
               </Btn>
               {r.hasNext && (
                 <Btn tone="green" className="px-7 text-[20px]" onClick={() => game.next()} autoFocus={!alone} disabled={alone}>
                   Màn tiếp ›
+                </Btn>
+              )}
+              {r.landDone && (
+                <Btn tone="green" className="px-6 text-[19px]" onClick={() => game.travel()} autoFocus={!alone}>
+                  Vùng đất khác ›
                 </Btn>
               )}
             </div>

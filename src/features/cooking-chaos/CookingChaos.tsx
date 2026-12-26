@@ -7,7 +7,7 @@ import { hud, useHud } from "./store";
 import { GameContext } from "./ui/bits";
 import s from "./ui/chaos.module.css";
 import { Countdown, GameHUD } from "./ui/GameHUD";
-import { LevelIntro, LevelResults, MainMenu, PauseMenu, WorldMap } from "./ui/Menus";
+import { LandMap, LevelIntro, LevelResults, MainMenu, PauseMenu, WorldMap } from "./ui/Menus";
 
 /**
  * Gốc của game. Canvas 3D do `Game` tự tạo và tự vẽ; React chỉ dựng menu và HUD
@@ -74,6 +74,7 @@ export default function CookingChaos() {
           {inGame && <GameHUD />}
           {screen === "countdown" && <Countdown />}
           {screen === "menu" && <MainMenu />}
+          {screen === "lands" && <LandMap />}
           {screen === "map" && <WorldMap />}
           {screen === "intro" && <LevelIntro />}
           {screen === "paused" && <PauseMenu />}

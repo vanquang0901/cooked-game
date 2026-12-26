@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { LEVELS } from "../data/levels";
 import { WARES } from "../data/ingredients";
+import { Bot } from "../sim/bot";
 import { approach } from "../sim/pilot";
 import { EMPTY_INPUT, Sim } from "../sim/world";
 import type { ChefInput, Item, LevelDef, Station } from "../types";
@@ -10,6 +11,7 @@ const DT = 1 / 60;
 
 const BASE: LevelDef = {
   id: "test",
+  land: "saigon",
   name: "Test",
   tagline: "",
   tip: "",
@@ -38,6 +40,9 @@ function sameItem(a: Item | null, b: Item | null, what: string) {
   if (a.kind === "ing" && b.kind === "ing") {
     expect({ ...b, chop: 0 }, what).toEqual({ ...a, chop: 0 });
     near(a.chop, b.chop, 0.001, `${what} chop`);
+  } else if (a.kind === "ware" && b.kind === "ware") {
+    expect({ ...b, cook: 0 }, what).toEqual({ ...a, cook: 0 });
+    near(a.cook, b.cook, 0.01, `${what} cook`);
   } else {
     expect(b, what).toEqual(a);
   }
@@ -79,6 +84,7 @@ function expectSame(host: Sim, guest: Sim) {
     sameItem(h.item, g.item, what);
     expect(g.contents, what).toEqual(h.contents);
     expect(g.cookState, what).toBe(h.cookState);
+    expect(g.bare, `${what} bare`).toBe(h.bare);
     near(h.cook, g.cook, 0.01, `${what} cook`);
     near(h.wash, g.wash, 0.001, `${what} wash`);
     expect(g.dirty, what).toBe(h.dirty);
@@ -260,6 +266,51 @@ describe("snapshot: mã hóa rồi chép lại", () => {
     expect(g.guest.chefs[0].held).toMatchObject({ kind: "ing", state: "burnt" });
   });
 
+  it("nhấc chảo đi: bếp trơ trọi, chảo trên tay, kê lên bàn, rơi xuống sàn rồi về lại bếp", () => {
+    const g = pair();
+    const stove = g.kind("stove");
+    const table = g.host.stations.find((s) => s.kind === "counter" && s.c === 3 && s.r === 0)!;
+    /** Đứng yên hẳn trước trạm rồi mới bấm, để cú bấm không rơi vào trạm bên cạnh. */
+    const press = (station: Station) => {
+      g.use(station, null);
+      g.wait(0.25);
+      g.use(station, "grab");
+      g.sync();
+    };
+    press(g.crate("egg"));
+    press(stove);
+    g.wait(2);
+    press(stove);
+    expect(g.guest.chefs[0].held).toMatchObject({ kind: "ware", ware: "pan", cookState: "cooking", contents: [{ ing: "egg", state: "raw" }] });
+    expect(g.guest.stations[stove.id]).toMatchObject({ bare: true, contents: [], cookState: "idle" });
+    // Chảo rời bếp thì ngừng chín ở cả hai máy.
+    g.wait(8);
+    expect(g.guest.chefs[0].held).toMatchObject({ kind: "ware", cookState: "cooking" });
+
+    press(table);
+    expect(g.guest.stations[table.id].item).toMatchObject({ kind: "ware", ware: "pan", contents: [{ ing: "egg" }] });
+    expect(g.guest.chefs[0].held).toBeNull();
+    expect(g.guest.stations[stove.id].bare).toBe(true);
+
+    // Người chơi rớt mạng lúc đang bưng chảo: chảo nằm lại trên sàn, ai nhặt cũng được.
+    press(table);
+    g.host.benchChef(0);
+    g.sync();
+    expect(g.guest.floor).toHaveLength(1);
+    expect(g.guest.floor[0].item).toMatchObject({ kind: "ware", ware: "pan" });
+    g.wait(0.3);
+    g.tick([{ ...EMPTY_INPUT, grab: true }]);
+    g.sync();
+    expect(g.host.chefs[0].held).toMatchObject({ kind: "ware", ware: "pan" });
+
+    press(stove);
+    expect(g.guest.stations[stove.id]).toMatchObject({ bare: false, cookState: "cooking" });
+    g.waitFor(() => stove.cookState === "done", WARES.pan.cookTime);
+    g.sync();
+    expect(g.guest.stations[stove.id].contents).toEqual([{ ing: "egg", state: "cooked" }]);
+    expect(g.biggest()).toBeLessThan(900);
+  });
+
   it("đồ đang bay, đồ rơi trên sàn và mục tiêu là món trên sàn", () => {
     const g = pair();
     g.use(g.crate("tomato"), "grab");
@@ -338,8 +389,9 @@ describe("snapshot: mã hóa rồi chép lại", () => {
     const good = wire(encodeSnapshot(g.host));
     const broken: Snapshot[] = [
       { ...good, ch: [good.ch[0]] },
-      { ...good, sn: [[999, 0, 0, 0, 0, 0, 0]] },
-      { ...good, sn: [[0, [0, 5, 4000, 0], 0, 0, 0, 0, 0]] },
+      { ...good, sn: [[999, 0, 0, 0, 0, 0, 0, 0]] },
+      { ...good, sn: [[0, [0, 5, 4000, 0], 0, 0, 0, 0, 0, 0]] },
+      { ...good, fl: [[[3, 9, 99, 0, 0], 1, 1]] },
       { ...good, or: [[1, 99, 5, 5, 0]] },
       { ...good, fl: [[[7, 1, 1], 1, 1]] },
       { ...good, x: [42, 1, 1] },
@@ -367,11 +419,13 @@ describe("snapshot trên các màn thật", () => {
   for (const level of LEVELS) {
     it(`màn "${level.name}": 40 giây bấm loạn, hai máy vẫn thấy cùng một căn bếp`, () => {
       const g = pair({}, level);
-      const rand = rng(level.map.join("").length * 31 + 5);
+      // Seed theo tên màn: các màn cùng kích thước bản đồ không dùng chung một chuỗi phím.
+      const rand = rng([...level.id].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7));
       const inputs: ChefInput[] = [
         { ...EMPTY_INPUT },
         { ...EMPTY_INPUT },
       ];
+      let busy = 0;
       for (let t = 0; t < 40 * 60; t++) {
         for (const input of inputs) {
           if (rand() < 0.04) {
@@ -386,12 +440,43 @@ describe("snapshot trên các màn thật", () => {
         if (t === 600 && level.chaos) g.host.startChaos("thief");
         if (t === 1500) g.host.startChaos("bigfire");
         g.tick(inputs.map((i) => ({ ...i })));
+        // Đếm suốt cả trận chứ không chỉ ở giây cuối: bấm loạn có lúc tay trắng, bếp trống.
+        if (t % 30 === 0) busy = Math.max(busy, g.host.stations.filter((s) => s.item || s.contents.length).length + g.host.floor.length + g.host.chefs.filter((c) => c.held).length);
       }
       g.sync();
       // Hai người bấm loạn cũng phải làm ra được vài thứ, nếu không bài test này chẳng kiểm tra gì.
-      const busy = g.host.stations.filter((s) => s.item || s.contents.length).length + g.host.floor.length + g.host.chefs.filter((c) => c.held).length;
       expect(busy).toBeGreaterThan(0);
       expect(g.biggest()).toBeLessThan(2500);
+    });
+  }
+});
+
+describe("snapshot: các vùng đất mới", () => {
+  // Mỗi vùng một màn có dụng cụ nấu riêng: bot nấu thật trên máy chủ phòng, máy khách phải thấy y hệt.
+  const cases: [string, string[]][] = [
+    ["pq-hoang-hon", ["flip", "side2", "done"]],
+    ["dl-suong-som", ["idle", "cooking", "done"]],
+    ["tn-buon-sang", ["cooking", "done"]],
+    ["hn-hang-manh", ["idle", "cooking", "done"]],
+    ["hl-ben-thuyen", ["cooking", "done"]],
+    ["tb-suong-nui", ["cooking", "done"]],
+  ];
+  for (const [id, states] of cases) {
+    it(`${id}: khách thấy đúng mọi trạng thái nấu`, () => {
+      const level = LEVELS.find((l) => l.id === id)!;
+      const g = pair({ chaos: null }, level);
+      const bot = new Bot(g.host, 0);
+      const seen = new Set<string>();
+      for (let i = 0; i < 75 * 60; i++) {
+        g.tick([bot.step(), EMPTY_INPUT]);
+        for (const s of g.guest.stations) if (s.kind === "stove" && s.contents.length > 0) seen.add(s.cookState);
+      }
+      g.sync();
+      for (const st of states) expect(seen.has(st), `khách chưa từng thấy trạng thái "${st}"`).toBe(true);
+      expect(g.host.stats.served).toBeGreaterThan(0);
+      expect(g.guest.stats.served).toBe(g.host.stats.served);
+      // Snapshot vẫn phải gọn dù bếp có thêm nhiều loại trạm.
+      expect(g.biggest()).toBeLessThan(2600);
     });
   }
 });

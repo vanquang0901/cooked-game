@@ -9,7 +9,7 @@ import type { ChefInput, SimEvent, TargetRef } from "../types";
 import { decodeTarget, encodeTarget, type Snapshot } from "./snapshot";
 
 /** Tăng số này khi đổi định dạng tin nhắn: hai máy khác phiên bản sẽ từ chối ghép phòng. */
-export const NET_VERSION = 1;
+export const NET_VERSION = 3;
 
 /** Số snapshot chủ phòng gửi mỗi giây. */
 export const SNAP_HZ = 15;

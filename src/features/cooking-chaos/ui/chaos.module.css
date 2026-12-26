@@ -245,6 +245,20 @@
   outline-offset: 4px;
 }
 
+.land {
+  transition: transform 0.12s ease;
+  cursor: pointer;
+}
+
+.land:hover {
+  transform: translateY(-3px) scale(1.02);
+}
+
+.land:focus-visible {
+  outline: 4px solid var(--sky);
+  outline-offset: 3px;
+}
+
 .key {
   display: inline-flex;
   align-items: center;
