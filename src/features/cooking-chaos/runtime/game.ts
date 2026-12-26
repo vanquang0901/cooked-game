@@ -94,7 +94,7 @@ export class Game {
     this.save = loadSave();
     this.sfx.setMuted(this.save.muted);
 
-    this.input.attach();
+    this.input.attach(host);
     this.input.onPause = () => this.togglePause();
     this.input.onMute = () => this.toggleMute();
     document.addEventListener("visibilitychange", this.onVisibility);

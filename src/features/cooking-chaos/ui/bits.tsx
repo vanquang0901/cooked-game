@@ -3,7 +3,7 @@
 import { createContext, useContext, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { INGS, PREPS, WARES } from "../data/ingredients";
 import type { Game } from "../runtime/game";
-import { keyLabels } from "../runtime/input";
+import { keyLabels, mouseLabels } from "../runtime/input";
 import { useHud, type Mode } from "../store";
 import type { Portion, PrepKind, WareKind } from "../types";
 import s from "./chaos.module.css";
@@ -156,6 +156,20 @@ function Keys({ children }: { children: ReactNode }) {
   return <span className="inline-flex items-center gap-1">{children}</span>;
 }
 
+/** Nút chuột trong bảng phím: hình con chuột tô màu đúng nút cần bấm, kèm chữ cho chắc. */
+function MouseKey({ side, label }: { side: "left" | "right"; label: string }) {
+  const half = side === "left" ? "M8 1.5H7A5.5 5.5 0 0 0 1.5 7v2H8z" : "M8 1.5h1A5.5 5.5 0 0 1 14.5 7v2H8z";
+  return (
+    <span className={`${s.key} gap-1.5 whitespace-nowrap`}>
+      <svg viewBox="0 0 16 22" width="11" height="15" aria-hidden>
+        <rect x="1.5" y="1.5" width="13" height="19" rx="5.5" fill="#fff" stroke="currentColor" strokeWidth="2" />
+        <path d={half} fill="#ee5a3a" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+      </svg>
+      {label}
+    </span>
+  );
+}
+
 /**
  * Những việc phím Làm việc làm được, theo dụng cụ có trong màn: mỗi vùng đất thêm một động tác riêng
  * (lật vỉ, bật máy xay, quạt than, giã cối...). Không truyền gì thì là bếp cơ bản chỉ có thớt.
@@ -185,6 +199,7 @@ export function Controls({ mode, work = workHint(), grab = grabHint() }: { mode:
     <div className={`grid gap-3 ${mode === "duo" ? "sm:grid-cols-2" : ""}`}>
       {players.map((p) => {
         const k = keyLabels(mode, p);
+        const mouse = mouseLabels(p);
         const move = mode !== "duo" || p === 0 ? ["W", "A", "S", "D"] : ["↑", "←", "↓", "→"];
         return (
           <div key={p} className="rounded-2xl bg-[#fff3dc] px-3 py-2.5 text-[14px] font-bold leading-none">
@@ -204,10 +219,12 @@ export function Controls({ mode, work = workHint(), grab = grabHint() }: { mode:
               <span>Di chuyển</span>
               <Keys>
                 <span className={s.key}>{k.grab}</span>
+                {mouse && <MouseKey side="left" label={mouse.grab} />}
               </Keys>
               <span>{grab}</span>
               <Keys>
                 <span className={s.key}>{k.work}</span>
+                {mouse && <MouseKey side="right" label={mouse.work} />}
               </Keys>
               <span>{work}</span>
               <Keys>
