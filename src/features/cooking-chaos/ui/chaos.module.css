@@ -237,12 +237,14 @@
   paint-order: stroke fill;
 }
 
+/* Nút được căn giữa bằng -translate-x/y-1/2 của Tailwind 4, tức thuộc tính `translate` riêng.
+   Đừng đặt translate trong `transform` nữa: hai cái cộng dồn, nút sẽ nhảy khỏi con trỏ. */
 .node {
-  transition: transform 0.12s ease;
+  transition: scale 0.12s ease;
 }
 
 .node:hover:not(:disabled) {
-  transform: translate(-50%, -50%) scale(1.07);
+  scale: 1.07;
 }
 
 .node:focus-visible {
