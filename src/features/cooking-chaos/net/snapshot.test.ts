@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { LEVELS } from "../data/levels";
 import { WARES } from "../data/ingredients";
+import { Bot } from "../sim/bot";
 import { approach } from "../sim/pilot";
 import { EMPTY_INPUT, Sim } from "../sim/world";
 import type { ChefInput, Item, LevelDef, Station } from "../types";
@@ -10,6 +11,7 @@ const DT = 1 / 60;
 
 const BASE: LevelDef = {
   id: "test",
+  land: "saigon",
   name: "Test",
   tagline: "",
   tip: "",
@@ -367,11 +369,13 @@ describe("snapshot trên các màn thật", () => {
   for (const level of LEVELS) {
     it(`màn "${level.name}": 40 giây bấm loạn, hai máy vẫn thấy cùng một căn bếp`, () => {
       const g = pair({}, level);
-      const rand = rng(level.map.join("").length * 31 + 5);
+      // Seed theo tên màn: các màn cùng kích thước bản đồ không dùng chung một chuỗi phím.
+      const rand = rng([...level.id].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7));
       const inputs: ChefInput[] = [
         { ...EMPTY_INPUT },
         { ...EMPTY_INPUT },
       ];
+      let busy = 0;
       for (let t = 0; t < 40 * 60; t++) {
         for (const input of inputs) {
           if (rand() < 0.04) {
@@ -386,12 +390,43 @@ describe("snapshot trên các màn thật", () => {
         if (t === 600 && level.chaos) g.host.startChaos("thief");
         if (t === 1500) g.host.startChaos("bigfire");
         g.tick(inputs.map((i) => ({ ...i })));
+        // Đếm suốt cả trận chứ không chỉ ở giây cuối: bấm loạn có lúc tay trắng, bếp trống.
+        if (t % 30 === 0) busy = Math.max(busy, g.host.stations.filter((s) => s.item || s.contents.length).length + g.host.floor.length + g.host.chefs.filter((c) => c.held).length);
       }
       g.sync();
       // Hai người bấm loạn cũng phải làm ra được vài thứ, nếu không bài test này chẳng kiểm tra gì.
-      const busy = g.host.stations.filter((s) => s.item || s.contents.length).length + g.host.floor.length + g.host.chefs.filter((c) => c.held).length;
       expect(busy).toBeGreaterThan(0);
       expect(g.biggest()).toBeLessThan(2500);
+    });
+  }
+});
+
+describe("snapshot: các vùng đất mới", () => {
+  // Mỗi vùng một màn có dụng cụ nấu riêng: bot nấu thật trên máy chủ phòng, máy khách phải thấy y hệt.
+  const cases: [string, string[]][] = [
+    ["pq-hoang-hon", ["flip", "side2", "done"]],
+    ["dl-suong-som", ["idle", "cooking", "done"]],
+    ["tn-buon-sang", ["cooking", "done"]],
+    ["hn-hang-manh", ["idle", "cooking", "done"]],
+    ["hl-ben-thuyen", ["cooking", "done"]],
+    ["tb-suong-nui", ["cooking", "done"]],
+  ];
+  for (const [id, states] of cases) {
+    it(`${id}: khách thấy đúng mọi trạng thái nấu`, () => {
+      const level = LEVELS.find((l) => l.id === id)!;
+      const g = pair({ chaos: null }, level);
+      const bot = new Bot(g.host, 0);
+      const seen = new Set<string>();
+      for (let i = 0; i < 75 * 60; i++) {
+        g.tick([bot.step(), EMPTY_INPUT]);
+        for (const s of g.guest.stations) if (s.kind === "stove" && s.contents.length > 0) seen.add(s.cookState);
+      }
+      g.sync();
+      for (const st of states) expect(seen.has(st), `khách chưa từng thấy trạng thái "${st}"`).toBe(true);
+      expect(g.host.stats.served).toBeGreaterThan(0);
+      expect(g.guest.stats.served).toBe(g.host.stats.served);
+      // Snapshot vẫn phải gọn dù bếp có thêm nhiều loại trạm.
+      expect(g.biggest()).toBeLessThan(2600);
     });
   }
 });

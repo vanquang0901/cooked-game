@@ -13,6 +13,7 @@ const DASH = 10.5 * DT;
 
 const LEVEL: LevelDef = {
   id: "test",
+  land: "saigon",
   name: "Test",
   tagline: "",
   tip: "",

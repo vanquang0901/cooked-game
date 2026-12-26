@@ -16,7 +16,8 @@ import type { Sim } from "../sim/world";
 import type { ChaosId, Chef, CookState, IngState, Item, Portion, RecipeId, Station, TargetRef, ThiefState } from "../types";
 
 const STATES: IngState[] = ["raw", "chopped", "cooked", "burnt"];
-const COOK_STATES: CookState[] = ["idle", "cooking", "done", "burnt"];
+// Thứ tự là mã trên dây: chỉ thêm vào cuối, đừng chèn giữa.
+const COOK_STATES: CookState[] = ["idle", "cooking", "done", "burnt", "flip", "side2"];
 const THIEF_STATES: ThiefState[] = ["none", "in", "grab", "out"];
 const RECIPE_IDS = Object.keys(RECIPES) as RecipeId[];
 const CHAOS_IDS = Object.keys(CHAOS_INFO) as ChaosId[];

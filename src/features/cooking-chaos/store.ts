@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from "react";
 import type { ChaosId, RecipeId } from "./types";
 
-export type Screen = "boot" | "menu" | "map" | "intro" | "countdown" | "playing" | "paused" | "results";
+/** lands: bản đồ hành trình chọn vùng đất. map: các màn của vùng đang chọn. */
+export type Screen = "boot" | "menu" | "lands" | "map" | "intro" | "countdown" | "playing" | "paused" | "results";
 /** solo: một người. duo: hai người chung bàn phím. online: hai người hai máy, qua mạng. */
 export type Mode = "solo" | "duo" | "online";
 
@@ -77,7 +78,10 @@ export interface Result {
   thiefScared: number;
   best: number;
   newBest: boolean;
+  /** Còn màn kế tiếp trong vùng và đã đủ sao để mở. */
   hasNext: boolean;
+  /** Vừa qua màn cuối của vùng đất. */
+  landDone: boolean;
 }
 
 export interface HudState {

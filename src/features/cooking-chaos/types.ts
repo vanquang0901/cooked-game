@@ -12,8 +12,44 @@ export type IngId =
   | "bread"
   | "noodle"
   | "rice"
-  | "egg";
+  | "egg"
+  // Miền Tây
+  | "ca"
+  | "tom"
+  // Phú Quốc
+  | "muc"
+  | "so"
+  // Đà Lạt
+  | "bo"
+  | "dau"
+  | "sua"
+  | "banhtrang"
+  // Tây Nguyên
+  | "caphe"
+  | "ga"
+  | "nep"
+  // Hội An
+  | "hoanhthanh"
+  | "mi"
+  // Huế
+  | "bot"
+  | "bun"
+  | "hen"
+  // Hà Nội
+  | "cha"
+  | "dauphu"
+  // Hạ Long
+  | "mucmai"
+  | "hau"
+  // Tây Bắc
+  | "trau"
+  | "mackhen"
+  | "ngo";
 
+/**
+ * raw: còn sống. chopped: đã sơ chế bằng tay (thái, xay, giã tùy nguyên liệu).
+ * cooked: đã qua dụng cụ nấu (chiên, hấp, nướng, xay sinh tố, pha phin...).
+ */
 export type IngState = "raw" | "chopped" | "cooked" | "burnt";
 
 export interface Portion {
@@ -26,11 +62,26 @@ export type Item =
   | { id: number; kind: "plate"; contents: Portion[] }
   | { id: number; kind: "dirty"; count: number };
 
-export type WareKind = "pan" | "pot";
+export type WareKind =
+  | "pan"
+  | "pot"
+  | "claypot"
+  | "grill"
+  | "blender"
+  | "phin"
+  | "fryer"
+  | "steamer"
+  | "brazier"
+  | "smoker";
+
+/** Trạm sơ chế bằng tay: thớt để thái, cối xay để xay, cối đá để giã. */
+export type PrepKind = "board" | "grinder" | "mortar";
 
 export type StationKind =
   | "counter"
   | "board"
+  | "grinder"
+  | "mortar"
   | "stove"
   | "sink"
   | "rack"
@@ -39,7 +90,11 @@ export type StationKind =
   | "trash"
   | "crate";
 
-export type CookState = "idle" | "cooking" | "done" | "burnt";
+/**
+ * idle: trống, hoặc đã có đồ nhưng chưa bật máy / chưa ai đứng làm.
+ * flip: (vỉ nướng) chín một mặt, đang chờ lật. side2: đã lật, đang nướng mặt còn lại.
+ */
+export type CookState = "idle" | "cooking" | "flip" | "side2" | "done" | "burnt";
 
 export interface Station {
   id: number;
@@ -135,7 +190,53 @@ export type RecipeId =
   | "banhmi_thit"
   | "comtam"
   | "comtam_trung"
-  | "pho";
+  | "pho"
+  // Miền Tây
+  | "cakho"
+  | "tomrim"
+  | "canhchua"
+  | "laumam"
+  // Phú Quốc
+  | "tomnuong"
+  | "mucnuong"
+  | "sonuong"
+  | "methaisan"
+  // Đà Lạt
+  | "sinhtobo"
+  | "sinhtodau"
+  | "sinhtomix"
+  | "banhtrangnuong"
+  // Tây Nguyên
+  | "capheden"
+  | "caphesua"
+  | "ganuong"
+  | "goiga"
+  // Hội An
+  | "hoanhthanh"
+  | "caolau"
+  | "comga"
+  | "miquang"
+  // Huế
+  | "banhbeo"
+  | "comhen"
+  | "bunbo"
+  | "banhnam"
+  // Hà Nội
+  | "buncha"
+  | "bundau"
+  | "banhmicha"
+  | "bunchadb"
+  // Hạ Long
+  | "xoichamuc"
+  | "banhcuon"
+  | "haunuong"
+  | "bunhaisan"
+  // Tây Bắc
+  | "ngonuong"
+  | "traugacbep"
+  | "thitxien"
+  | "xoingusac"
+  | "mamvungcao";
 
 export interface Order {
   id: number;
@@ -175,8 +276,22 @@ export interface Thief {
 
 export type LevelMood = "morning" | "noon" | "sunset" | "night" | "festival";
 
+export type LandId =
+  | "saigon"
+  | "mientay"
+  | "phuquoc"
+  | "dalat"
+  | "taynguyen"
+  | "hoian"
+  | "hue"
+  | "hanoi"
+  | "halong"
+  | "taybac";
+
 export interface LevelDef {
   id: string;
+  /** Vùng đất chứa màn này. */
+  land: LandId;
   name: string;
   tagline: string;
   /** Mẹo ngắn hiện trước khi vào màn. */
@@ -205,6 +320,13 @@ export type SimEvent =
   | { type: "washDone"; station: number; rack: number }
   | { type: "addWare"; station: number }
   | { type: "cookDone"; station: number }
+  /** Vỉ nướng chín một mặt, cần lật. */
+  | { type: "flipWait"; station: number }
+  | { type: "flip"; station: number; chef: number }
+  /** Bật máy xay. */
+  | { type: "wareStart"; station: number }
+  /** Nhịp quạt than (bếp phải đứng làm mới chín). */
+  | { type: "fan"; station: number }
   | { type: "burn"; station: number }
   | { type: "plateUp"; chef: number }
   | { type: "serve"; x: number; z: number; amount: number; tip: number; combo: number; vip: boolean; recipe: RecipeId }

@@ -28,7 +28,11 @@ export type SfxName =
   | "tick"
   | "whistle"
   | "star"
-  | "go";
+  | "go"
+  | "flipWait"
+  | "flip"
+  | "blend"
+  | "fan";
 
 const PENTA = [0, 2, 4, 7, 9];
 const BASS = [0, 9, 5, 7];
@@ -232,6 +236,23 @@ export class Sfx {
         break;
       case "go":
         this.tone(n > 0 ? 660 : 1046, n > 0 ? 0.14 : 0.4, { vol: 0.22 });
+        break;
+      case "flipWait":
+        // Hai tiếng "ting ting" gọi người tới lật vỉ.
+        this.tone(1175, 0.09, { type: "sine", vol: 0.2 });
+        this.tone(1568, 0.14, { type: "sine", vol: 0.2, at: 0.1 });
+        break;
+      case "flip":
+        this.tone(300, 0.1, { to: 620, vol: 0.2 });
+        this.hiss(0.35, { freq: 5200, q: 0.5, vol: 0.22, at: 0.06 });
+        break;
+      case "blend":
+        // Máy xay rú lên rồi giữ đều.
+        this.tone(140, 0.7, { to: 420, type: "sawtooth", vol: 0.1 });
+        this.hiss(0.7, { freq: 1200, to: 3200, q: 1.5, vol: 0.14 });
+        break;
+      case "fan":
+        this.hiss(0.14, { freq: 700, to: 1600, q: 0.7, vol: 0.1 });
         break;
     }
   }

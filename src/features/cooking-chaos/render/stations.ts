@@ -1,13 +1,40 @@
 import * as THREE from "three";
 import type { IngId, Station } from "../types";
 import { buildCleanPlate, buildIng } from "./food";
-import { PALETTE, at, ball, box, cone, cyl, dome, group, hash, mat, torus } from "./kit";
+import { PALETTE, at, ball, box, cyl, dome, group, hash, torus } from "./kit";
+import { counterBody, drawerFront, makeFire, stoveBody } from "./station-parts";
+import { buildLandWare, buildPrepStation } from "./stations-lands";
 
 /**
  * Model các trạm trong bếp. Mỗi trạm tách thành hai phần:
  *  - fixed: thân bàn và đồ trang trí đứng yên, sẽ được gộp lưới để vẽ nhanh;
  *  - live: phần chuyển động hoặc đổi theo trạng thái (lửa, đồ trong nồi, đĩa trên giá...).
  */
+/** Cách một dụng cụ nấu bày đồ đang nấu, để phần hiển thị không phải biết từng loại. */
+export interface WareLook {
+  /** Cao độ đặt đồ đang nấu. */
+  y: number;
+  /** Tỉ lệ model khi chỉ có một món và khi có nhiều món. */
+  one: number;
+  many: number;
+  /** Bán kính vòng tròn xếp các món. */
+  spread: number;
+  /** Cao độ thanh tiến độ và chỗ bốc hơi. */
+  barY: number;
+  steamY: number;
+  /** Màu hơi/khói bốc lên khi nấu; null = không bốc hơi (máy xay). */
+  steam: number | null;
+  /**
+   * pot: mặt nước đổi màu khi có đồ. tint: chất lỏng lấy màu của nguyên liệu (sinh tố).
+   * fill: ly đầy dần theo tiến độ (cà phê phin).
+   */
+  liquid: "none" | "pot" | "tint" | "fill";
+  liquidEmpty: number;
+  liquidFull: number;
+  /** Nấu xong thì ẩn model nguyên liệu, chỉ còn chất lỏng (ly cà phê, cối sinh tố). */
+  hideDone: boolean;
+}
+
 export interface StationView {
   station: Station;
   fixed: THREE.Group;
@@ -24,26 +51,27 @@ export interface StationView {
   water: THREE.Mesh | null;
   bell: THREE.Object3D | null;
   contentsKey: string;
+  look: WareLook | null;
+  /** Bộ phận chuyển động khi làm việc: tay quay cối xay, chày, lưỡi máy xay, quạt nan. */
+  spin: THREE.Object3D | null;
+  /** Bộ phận rung khi máy chạy. */
+  shake: THREE.Object3D | null;
+  /** Chỗ đặt món đồ, lệch so với tâm trạm (tọa độ của trạm trước khi xoay). */
+  itemAt: [number, number];
+  /** Tọa độ thế giới của chỗ đặt món đồ, tính sẵn từ `itemAt` và hướng trạm. */
+  itemX: number;
+  itemZ: number;
+  /** Độ nảy còn lại của chày sau một nhát giã (0..1). */
+  kick: number;
 }
 
 const FACE_ROT = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
 
-function counterBody(top: number = PALETTE.cream, bodyColor: number = PALETTE.wood) {
-  return group(
-    at(box(0.94, 0.1, 0.94, PALETTE.woodDark, 0.01), 0, 0.05, 0),
-    at(box(1, 0.73, 1, bodyColor, 0.035), 0, 0.465, 0),
-    at(box(1.02, 0.09, 1.02, top, 0.035), 0, 0.855, 0),
-  );
-}
-
-function drawerFront() {
-  return group(
-    at(box(0.74, 0.24, 0.03, PALETTE.woodLight, 0.012), 0, 0.58, 0.495),
-    at(box(0.22, 0.045, 0.03, PALETTE.woodDark, 0.012), 0, 0.58, 0.515),
-    at(box(0.74, 0.26, 0.03, PALETTE.woodLight, 0.012), 0, 0.28, 0.495),
-    at(box(0.22, 0.045, 0.03, PALETTE.woodDark, 0.012), 0, 0.28, 0.515),
-  );
-}
+/** Thùng chỉ bày một món thật to (bao, rổ, thau): nguyên liệu → tỉ lệ phóng. */
+const BIG_PILE: Partial<Record<IngId, number>> = { caphe: 2, nep: 2, bot: 1.95, banhtrang: 1.75, dauphu: 1.9, mackhen: 2, ga: 1.55 };
+/** Thùng xếp ba con nằm song song. */
+const LONG_PILE = new Set<IngId>(["ca", "muc", "mucmai", "ngo", "trau"]);
+const ICED = new Set<IngId>(["ca", "tom", "muc", "so", "mucmai", "hau", "hen"]);
 
 function cratePile(ing: IngId) {
   const g = group();
@@ -69,6 +97,26 @@ function cratePile(ing: IngId) {
     sack.scale.setScalar(2.1);
     g.add(at(sack, 0, 0.62, 0));
     g.add(at(cyl(0.05, 0.03, 0.2, PALETTE.woodLight, 8), 0.12, 1.36, 0.02, 0, 0, -0.5));
+    return g;
+  }
+  // Hải sản nằm trên đá bào.
+  if (ICED.has(ing)) {
+    g.add(at(box(0.86, 0.06, 0.86, 0xdff3fb, 0.02), 0, 0.82, 0));
+    for (let i = 0; i < 7; i++) g.add(at(ball(0.07, 0xffffff, 1, 0.6, 1, 6), -0.36 + hash(i) * 0.72, 0.85, -0.36 + hash(i + 11) * 0.72));
+  }
+  const big = BIG_PILE[ing];
+  if (big) {
+    const m = buildIng(ing, "raw");
+    m.scale.setScalar(big);
+    g.add(at(m, 0, 0.81, 0, 0, 0.4, 0));
+    return g;
+  }
+  if (LONG_PILE.has(ing)) {
+    for (let i = 0; i < 3; i++) {
+      const m = buildIng(ing, "raw");
+      m.scale.setScalar(1.25);
+      g.add(at(m, (hash(i) - 0.5) * 0.08, 0.85 + i * 0.012, -0.27 + i * 0.27, 0, (hash(i + 2) - 0.5) * 0.3 + (i % 2 ? Math.PI : 0), 0));
+    }
     return g;
   }
   const slots: [number, number, number][] = [
@@ -122,6 +170,13 @@ export function buildStation(s: Station): StationView {
     water: null,
     bell: null,
     contentsKey: "",
+    look: null,
+    spin: null,
+    shake: null,
+    itemAt: [0, 0],
+    itemX: s.c + 0.5,
+    itemZ: s.r + 0.5,
+    kick: 0,
   };
 
   switch (s.kind) {
@@ -141,34 +196,31 @@ export function buildStation(s: Station): StationView {
       view.top = 0.955;
       break;
 
+    case "grinder":
+    case "mortar":
+      buildPrepStation(s.kind, fixed, live, view);
+      break;
+
     case "stove": {
-      fixed.add(
-        at(box(0.94, 0.1, 0.94, PALETTE.iron, 0.01), 0, 0.05, 0),
-        at(box(1, 0.73, 1, 0x7d8794, 0.035), 0, 0.465, 0),
-        at(box(1.02, 0.09, 1.02, PALETTE.iron, 0.035), 0, 0.855, 0),
-        at(box(0.66, 0.34, 0.03, 0x2a2d33, 0.02), 0, 0.36, 0.495),
-        at(box(0.5, 0.04, 0.04, PALETTE.steel, 0.015), 0, 0.57, 0.52),
-        at(cyl(0.055, 0.055, 0.05, PALETTE.tomato, 12), -0.28, 0.72, 0.5, Math.PI / 2),
-        at(cyl(0.055, 0.055, 0.05, PALETTE.tomato, 12), 0.28, 0.72, 0.5, Math.PI / 2),
-        at(cyl(0.3, 0.3, 0.012, 0x1d1f23, 24), 0, 0.905, 0),
-      );
-      // Vòng lửa: đổi màu phát sáng khi đang nấu nên cần material riêng.
-      const burner = new THREE.Mesh(
-        new THREE.TorusGeometry(0.2, 0.03, 8, 24),
-        new THREE.MeshLambertMaterial({ color: 0x55585e, emissive: 0xff5a1f, emissiveIntensity: 0 }),
-      );
-      at(burner, 0, 0.915, 0, Math.PI / 2);
-      live.add(burner);
-      view.burner = burner;
-      for (let i = 0; i < 6; i++) {
-        const a = (i / 6) * Math.PI * 2;
-        const flame = cone(0.045, 0.14, mat(i % 2 ? 0xffc93c : 0xff7a1a, { emissive: 0xff6a00, emissiveIntensity: 0.9 }), 6);
-        at(flame, Math.cos(a) * 0.25, 0.96, Math.sin(a) * 0.25);
-        flame.visible = false;
-        live.add(flame);
-        view.flames.push(flame);
-      }
+      if (buildLandWare(s.ware!, fixed, live, view)) break;
+      fixed.add(stoveBody());
+      const fire = makeFire(live, 0.915, 0.2, true);
+      view.burner = fire.burner;
+      view.flames = fire.flames;
       const contents = new THREE.Group();
+      const look: WareLook = {
+        y: 0.995,
+        one: 0.95,
+        many: 0.95,
+        spread: 0.12,
+        barY: 1.72,
+        steamY: 1.05,
+        steam: 0xffffff,
+        liquid: "none",
+        liquidEmpty: 0x9bd3ee,
+        liquidFull: 0xdcae6a,
+        hideDone: false,
+      };
       if (s.ware === "pan") {
         fixed.add(
           at(cyl(0.34, 0.27, 0.075, 0x3b3f47, 26), 0, 0.955, 0),
@@ -176,7 +228,7 @@ export function buildStation(s: Station): StationView {
           at(torus(0.33, 0.016, 0x4a4f59, Math.PI * 2, 28), 0, 0.993, 0, Math.PI / 2),
           at(box(0.085, 0.04, 0.36, 0x23252a, 0.016), 0, 0.975, 0.47),
         );
-        contents.position.set(0, 0.995, 0);
+        view.look = look;
       } else {
         fixed.add(
           at(cyl(0.31, 0.29, 0.34, 0x5f86b8, 26), 0, 1.085, 0),
@@ -191,8 +243,9 @@ export function buildStation(s: Station): StationView {
         at(liquid, 0, 1.2, 0);
         live.add(liquid);
         view.liquid = liquid;
-        contents.position.set(0, 1.21, 0);
+        view.look = { ...look, y: 1.18, one: 0.8, many: 0.6, barY: 2.05, steamY: 1.3, liquid: "pot" };
       }
+      contents.position.set(0, view.look.y, 0);
       live.add(contents);
       view.wareContents = contents;
       break;
@@ -298,9 +351,13 @@ export function buildStation(s: Station): StationView {
       break;
   }
 
+  const rot = FACE_ROT[s.face];
   for (const g of [fixed, live]) {
     g.position.set(s.c + 0.5, 0, s.r + 0.5);
-    g.rotation.y = FACE_ROT[s.face];
+    g.rotation.y = rot;
   }
+  const [ix, iz] = view.itemAt;
+  view.itemX = s.c + 0.5 + ix * Math.cos(rot) + iz * Math.sin(rot);
+  view.itemZ = s.r + 0.5 - ix * Math.sin(rot) + iz * Math.cos(rot);
   return view;
 }

@@ -1,5 +1,5 @@
 import { CHAOS_INFO, CRATE_CHARS, STATION_CHARS } from "../data/levels";
-import { INGS, WARES, canChop, wareAccepts } from "../data/ingredients";
+import { INGS, PREPS, WARES, canPrep, isPrepKind, wareAccepts } from "../data/ingredients";
 import { RECIPES, canPlate, matchRecipe } from "../data/recipes";
 import type {
   ChaosId,
@@ -555,18 +555,22 @@ export class Sim {
 
   private canAddToWare(s: Station, p: Portion) {
     if (s.kind !== "stove" || !s.ware || s.cookState === "burnt") return false;
-    if (s.contents.length >= WARES[s.ware].cap) return false;
+    const ware = WARES[s.ware];
+    if (s.contents.length >= ware.cap) return false;
     if (s.contents.some((q) => q.ing === p.ing)) return false;
+    // Máy xay đang chạy thì nắp đóng, không cho thêm.
+    if (ware.drive === "press" && s.cookState === "cooking") return false;
     return wareAccepts(s.ware, p);
   }
 
   private addToWare(s: Station, p: Portion) {
     const n = s.contents.length;
-    const cookTime = WARES[s.ware!].cookTime;
+    const ware = WARES[s.ware!];
     // Thêm nguyên liệu vào nồi đang nấu thì phải nấu bù phần mới.
-    s.cook = n === 0 ? 0 : Math.min(s.cook, cookTime) * (n / (n + 1));
+    s.cook = n === 0 ? 0 : Math.min(s.cook, ware.cookTime) * (n / (n + 1));
     s.contents.push(p);
-    s.cookState = "cooking";
+    // Máy xay chờ bấm nút, lò than chờ người quạt; các bếp còn lại tự nấu ngay.
+    s.cookState = ware.drive === "auto" ? "cooking" : "idle";
     this.emit({ type: "addWare", station: s.id });
   }
 
@@ -666,7 +670,9 @@ export class Sim {
       }
 
       case "counter":
-      case "board": {
+      case "board":
+      case "grinder":
+      case "mortar": {
         const it = s.item;
         if (!held) {
           if (!it) return null;
@@ -882,27 +888,61 @@ export class Sim {
     const t = chef.target;
     if (t?.type === "station") {
       const s = this.stations[t.id];
-      if (s.kind === "board") {
+      if (isPrepKind(s.kind)) {
+        const prep = PREPS[s.kind];
         const it = s.item;
-        if (!held && it?.kind === "ing" && canChop(it.ing, it.state)) {
+        const ready = !held && it?.kind === "ing" && canPrep(it.ing, it.state, s.kind);
+        // Tiện tay: đang cầm đồ sống trước thớt trống thì đặt xuống và làm luôn.
+        const place = held?.kind === "ing" && !it && canPrep(held.ing, held.state, s.kind);
+        if (ready || place) {
           return {
-            label: "Thái",
+            label: prep.label,
             run: () => {
-              chef.workOn = s.id;
-              chef.workBeat = 0.2;
+              if (place) {
+                s.item = held;
+                chef.held = null;
+                this.put(chef);
+              }
+              if (prep.tap) this.pound(chef, s);
+              else {
+                chef.workOn = s.id;
+                chef.workBeat = 0.2;
+              }
             },
           };
         }
-        // Tiện tay: đang cầm đồ sống trước thớt trống thì đặt xuống và thái luôn.
-        if (held?.kind === "ing" && !it && canChop(held.ing, held.state)) {
+      }
+      if (s.kind === "stove" && s.ware && s.contents.length > 0) {
+        const ware = WARES[s.ware];
+        // Lật vỉ và bật máy xay làm được cả khi tay đang bận: chỉ là một cú gạt.
+        if (s.cookState === "flip") {
           return {
-            label: "Thái",
+            label: "Lật",
             run: () => {
-              s.item = held;
-              chef.held = null;
+              s.cook = ware.cookTime / 2;
+              s.cookState = "side2";
+              chef.pulse++;
+              this.emit({ type: "flip", station: s.id, chef: chef.id });
+            },
+          };
+        }
+        if (ware.drive === "press" && s.cookState === "idle") {
+          return {
+            label: ware.workLabel ?? "Bật máy",
+            run: () => {
+              s.cookState = "cooking";
+              chef.pulse++;
+              this.emit({ type: "wareStart", station: s.id });
+            },
+          };
+        }
+        if (ware.drive === "work" && !held && (s.cookState === "idle" || s.cookState === "cooking")) {
+          return {
+            label: ware.workLabel ?? "Làm",
+            run: () => {
+              s.cookState = "cooking";
               chef.workOn = s.id;
-              chef.workBeat = 0.2;
-              this.put(chef);
+              chef.workBeat = 0.25;
             },
           };
         }
@@ -946,13 +986,33 @@ export class Sim {
       return;
     }
     chef.workBeat += dt;
-    if (s.kind === "board") {
-      const it = s.item;
-      if (!it || it.kind !== "ing" || !canChop(it.ing, it.state)) {
+    if (s.kind === "stove") {
+      const ware = s.ware ? WARES[s.ware] : null;
+      if (!ware || ware.drive !== "work" || s.contents.length === 0 || s.cookState !== "cooking") {
         chef.workOn = -1;
         return;
       }
-      it.chop += dt / INGS[it.ing].chopTime;
+      s.cook += dt;
+      if (chef.workBeat >= 0.25) {
+        chef.workBeat -= 0.25;
+        this.emit({ type: "fan", station: s.id });
+      }
+      if (s.cook >= ware.cookTime) {
+        s.cook = ware.cookTime;
+        s.cookState = "done";
+        for (const p of s.contents) p.state = "cooked";
+        chef.workOn = -1;
+        this.emit({ type: "cookDone", station: s.id });
+      }
+      return;
+    }
+    if (isPrepKind(s.kind)) {
+      const it = s.item;
+      if (!it || it.kind !== "ing" || !canPrep(it.ing, it.state, s.kind)) {
+        chef.workOn = -1;
+        return;
+      }
+      it.chop += dt / INGS[it.ing].prep!.time;
       if (chef.workBeat >= 0.2) {
         chef.workBeat -= 0.2;
         this.emit({ type: "chop", station: s.id, ing: it.ing });
@@ -986,6 +1046,20 @@ export class Sim {
       return;
     }
     chef.workOn = -1;
+  }
+
+  /** Một nhát giã ở cối: mỗi lần bấm phím Làm là một nhát, đủ số nhát thì xong. */
+  private pound(chef: Chef, s: Station) {
+    const it = s.item;
+    if (!it || it.kind !== "ing" || !canPrep(it.ing, it.state, s.kind)) return;
+    it.chop += 1 / INGS[it.ing].prep!.time;
+    chef.pulse++;
+    this.emit({ type: "chop", station: s.id, ing: it.ing });
+    if (it.chop >= 0.999) {
+      it.state = "chopped";
+      it.chop = 0;
+      this.emit({ type: "chopDone", station: s.id, ing: it.ing });
+    }
   }
 
   private nearestRack(from: Station) {
@@ -1098,6 +1172,8 @@ export class Sim {
     switch (s.kind) {
       case "counter":
       case "board":
+      case "grinder":
+      case "mortar":
         if (!s.item) {
           s.item = item;
           return true;
@@ -1180,21 +1256,42 @@ export class Sim {
 
   // ---------------------------------------------------------------- bếp
 
+  private burnWare(s: Station) {
+    s.cookState = "burnt";
+    for (const p of s.contents) p.state = "burnt";
+    this.emit({ type: "burn", station: s.id });
+  }
+
   private stepStoves(dt: number) {
     const mul = this.mods.cookMul;
     for (const s of this.stations) {
-      if (s.kind !== "stove" || s.contents.length === 0 || s.cookState === "burnt") continue;
+      if (s.kind !== "stove" || s.contents.length === 0 || s.cookState === "burnt" || s.cookState === "idle") continue;
       const ware = WARES[s.ware!];
-      s.cook += dt * mul;
-      if (s.cookState === "cooking" && s.cook >= ware.cookTime) {
+      // Lò than chỉ chín khi có người quạt: phần đó nằm trong stepWork.
+      if (ware.drive === "work") continue;
+      const half = ware.cookTime / 2;
+      if (s.cookState === "done") {
+        // Dụng cụ không cháy (xửng hấp, phin...) thì chín xong cứ để đó.
+        if (ware.burnTime <= 0) continue;
+        s.cook += dt * mul;
+        if (s.cook >= ware.cookTime + ware.burnTime) this.burnWare(s);
+        continue;
+      }
+      s.cook += dt * (ware.drive === "press" ? 1 : mul);
+      if (s.cookState === "cooking" && ware.flip && s.cook >= half) {
+        s.cookState = "flip";
+        this.emit({ type: "flipWait", station: s.id });
+      }
+      if (s.cookState === "flip") {
+        // Chín một mặt mà không ai lật: mặt đó cháy.
+        if (s.cook >= half + ware.flip!) this.burnWare(s);
+        continue;
+      }
+      if (s.cook >= ware.cookTime) {
+        s.cook = ware.cookTime;
         s.cookState = "done";
         for (const p of s.contents) p.state = "cooked";
         this.emit({ type: "cookDone", station: s.id });
-      }
-      if (s.cookState === "done" && s.cook >= ware.cookTime + ware.burnTime) {
-        s.cookState = "burnt";
-        for (const p of s.contents) p.state = "burnt";
-        this.emit({ type: "burn", station: s.id });
       }
     }
   }
@@ -1323,6 +1420,8 @@ export class Sim {
     switch (s.kind) {
       case "counter":
       case "board":
+      case "grinder":
+      case "mortar":
         if (!s.item) return 0;
         if (s.item.kind === "plate") return s.item.contents.length ? 5 + s.item.contents.length : 2;
         if (s.item.kind === "ing") return s.item.state === "burnt" ? 0 : s.item.state === "raw" ? 3 : 4;
@@ -1412,7 +1511,9 @@ export class Sim {
   private thiefTake(s: Station): Item | null {
     switch (s.kind) {
       case "counter":
-      case "board": {
+      case "board":
+      case "grinder":
+      case "mortar": {
         const it = s.item;
         if (!it || it.kind === "dirty") return null;
         s.item = null;

@@ -1,9 +1,10 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import type { Sim } from "../sim/world";
+import { TILE_VOID, type Sim } from "../sim/world";
 import type { LevelMood } from "../types";
 import { PALETTE, at, ball, box, canvasTexture, cone, cyl, group, hash, torus, ui } from "./kit";
 import { buildStation, type StationView } from "./stations";
+import { THEMES } from "./themes";
 
 export interface MoodDef {
   sky: number;
@@ -153,18 +154,30 @@ function scooter(x: number, z: number) {
   return at(g, x, 0, z, 0, -0.5, 0);
 }
 
+/** Pha màu CSS `a` với `b` theo tỉ lệ t: màu của vùng đất ngả theo khung giờ trong ngày. */
+function blend(a: string, b: string, t: number) {
+  return `#${new THREE.Color(a).lerp(new THREE.Color(b), t).getHexString()}`;
+}
+
 export function buildWorld(sim: Sim): World {
   const { W, H } = sim;
   const mood = MOODS[sim.level.mood];
+  const theme = THEMES[sim.level.land];
   const root = new THREE.Group();
   const textures: THREE.Texture[] = [];
   const glow: THREE.MeshLambertMaterial[] = [];
+  const pavement = theme ? theme.pavement.map((c, i) => blend(c, mood.pavement[i], 0.3)) : mood.pavement;
+  const floorA = theme ? blend(theme.floor[0], mood.floorA, 0.3) : mood.floorA;
+  const floorB = theme ? blend(theme.floor[1], mood.floorB, 0.3) : mood.floorB;
+  const wall = theme ? new THREE.Color(theme.wall).multiplyScalar(1 - 0.1 * mood.night).getHex() : mood.wall;
+  const waterCss = `#${new THREE.Color(theme?.water ?? 0x5fb3c8).multiplyScalar(1 - 0.25 * mood.night).getHexString()}`;
+  const isGap = (c: number, r: number) => sim.grid[r * W + c] === TILE_VOID;
 
   // ----------------------------------------------------------- nền và sàn
   const pave = canvasTexture(128, 128, (ctx) => {
-    ctx.fillStyle = mood.pavement[0];
+    ctx.fillStyle = pavement[0];
     ctx.fillRect(0, 0, 128, 128);
-    ctx.fillStyle = mood.pavement[1];
+    ctx.fillStyle = pavement[1];
     for (let y = 0; y < 4; y++) {
       for (let x = 0; x < 4; x++) {
         if ((x + y) % 2 === 0) ctx.fillRect(x * 32 + 1, y * 32 + 1, 30, 30);
@@ -189,7 +202,24 @@ export function buildWorld(sim: Sim): World {
   const floorTex = canvasTexture(W * tile, H * tile, (ctx) => {
     for (let r = 0; r < H; r++) {
       for (let c = 0; c < W; c++) {
-        ctx.fillStyle = (c + r) % 2 ? mood.floorA : mood.floorB;
+        if (theme && isGap(c, r)) {
+          // Ô trống giữa bếp: mặt nước gợn sóng hoặc nền đá sẫm, nhìn là biết không đi qua được.
+          const water = theme.gap === "water";
+          ctx.fillStyle = water ? waterCss : "#5f5a55";
+          ctx.fillRect(c * tile, r * tile, tile, tile);
+          ctx.strokeStyle = water ? "rgba(255,255,255,0.4)" : "rgba(0,0,0,0.25)";
+          ctx.lineWidth = 2;
+          for (let k = 0; k < 3; k++) {
+            const wx = c * tile + 10 + hash(c * 7 + r * 13 + k) * (tile - 34);
+            const wy = r * tile + 14 + k * 18;
+            ctx.beginPath();
+            ctx.moveTo(wx, wy);
+            ctx.quadraticCurveTo(wx + 7, wy - 5, wx + 14, wy);
+            ctx.stroke();
+          }
+          continue;
+        }
+        ctx.fillStyle = (c + r) % 2 ? floorA : floorB;
         ctx.fillRect(c * tile, r * tile, tile, tile);
         ctx.strokeStyle = "rgba(60,50,40,0.18)";
         ctx.lineWidth = 2;
@@ -226,16 +256,17 @@ export function buildWorld(sim: Sim): World {
   const stations = sim.stations.map((s) => buildStation(s));
   for (const v of stations) fixed.add(v.fixed);
 
-  const wallDark = new THREE.Color(mood.wall).multiplyScalar(0.8).getHex();
-  const roof = 0xd96a4c;
+  const wallDark = new THREE.Color(wall).multiplyScalar(0.8).getHex();
+  const roof = theme?.roof ?? 0xd96a4c;
+  const roofEdge = theme ? new THREE.Color(roof).multiplyScalar(0.82).getHex() : 0xb5503a;
   fixed.add(
     // Tường sau màu vàng nhà cổ, mái ngói đỏ.
-    at(box(W + 0.7, 2.2, 0.3, mood.wall, 0.03), W / 2, 1.1, -0.16),
+    at(box(W + 0.7, 2.2, 0.3, wall, 0.03), W / 2, 1.1, -0.16),
     at(box(W + 0.72, 0.14, 0.32, wallDark, 0.02), W / 2, 1.02, -0.155),
     at(box(W + 1.1, 0.16, 0.62, roof, 0.05), W / 2, 2.3, -0.3, 0.16),
-    at(box(W + 1.1, 0.1, 0.14, 0xb5503a, 0.04), W / 2, 2.25, 0.0, 0.16),
+    at(box(W + 1.1, 0.1, 0.14, roofEdge, 0.04), W / 2, 2.25, 0.0, 0.16),
     // Vách thấp bên trái và gờ đá phía trước.
-    at(box(0.3, 1.15, H + 0.3, mood.wall, 0.03), -0.16, 0.575, H / 2 - 0.02),
+    at(box(0.3, 1.15, H + 0.3, wall, 0.03), -0.16, 0.575, H / 2 - 0.02),
     at(box(0.38, 0.1, H + 0.38, wallDark, 0.03), -0.16, 1.19, H / 2 - 0.02),
     at(box(W + 0.5, 0.12, 0.2, 0xcabfae, 0.03), W / 2 - 0.1, 0.05, H + 0.1),
     at(box(0.2, 0.12, H + 0.2, 0xcabfae, 0.03), W + 0.1, 0.05, H / 2 + 0.1),
@@ -252,30 +283,38 @@ export function buildWorld(sim: Sim): World {
   }
 
   // Biển hiệu quán.
-  const signTex = canvasTexture(768, 160, (ctx) => {
-    ctx.fillStyle = "#c8352b";
-    ctx.fillRect(0, 0, 768, 160);
-    ctx.strokeStyle = "#ffd447";
+  const signText = theme?.sign ?? "CƠM • PHỞ • BÁNH MÌ";
+  // Biển dài thì nới bề ngang trước (tối đa 5.4 ô), hết chỗ mới phải thu nhỏ chữ.
+  const signW = Math.min(5.4, Math.max(3.6, signText.length * 0.19));
+  const texW = Math.round((signW / 0.75) * 160);
+  const signTex = canvasTexture(texW, 160, (ctx) => {
+    ctx.fillStyle = theme?.signBg ?? "#c8352b";
+    ctx.fillRect(0, 0, texW, 160);
+    ctx.strokeStyle = theme?.signFg ?? "#ffd447";
     ctx.lineWidth = 8;
-    ctx.strokeRect(10, 10, 748, 140);
-    ctx.fillStyle = "#ffe27a";
+    ctx.strokeRect(10, 10, texW - 20, 140);
+    ctx.fillStyle = theme?.signFg ?? "#ffe27a";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.font = `800 74px ${ui.font}`;
-    ctx.fillText("CƠM • PHỞ • BÁNH MÌ", 384, 86);
+    let size = 78;
+    do {
+      size -= 4;
+      ctx.font = `800 ${size}px ${ui.font}`;
+    } while (ctx.measureText(signText).width > texW - 68 && size > 30);
+    ctx.fillText(signText, texW / 2, 86);
   });
   textures.push(signTex);
-  const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 0.75), new THREE.MeshLambertMaterial({ map: signTex }));
-  sign.position.set(Math.min(W - 2.6, W * 0.66), 1.5, 0.02);
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(signW, 0.75), new THREE.MeshLambertMaterial({ map: signTex }));
+  sign.position.set(Math.min(W - 0.8 - signW / 2, W * 0.66), 1.5, 0.02);
   root.add(sign);
-  fixed.add(at(box(3.72, 0.87, 0.05, PALETTE.woodDark, 0.02), sign.position.x, 1.5, -0.01));
+  fixed.add(at(box(signW + 0.12, 0.87, 0.05, PALETTE.woodDark, 0.02), sign.position.x, 1.5, -0.01));
 
   // Mái hiên sọc phía quầy giao món.
   const win = sim.stations.find((s) => s.kind === "window");
   const awnZ = Math.max(1.4, Math.min(H - 1.4, (win?.r ?? 1) + 1));
   const awnTex = canvasTexture(256, 64, (ctx) => {
     for (let i = 0; i < 8; i++) {
-      ctx.fillStyle = i % 2 ? "#fff6e5" : "#ee5a3a";
+      ctx.fillStyle = i % 2 ? (theme?.awning[0] ?? "#fff6e5") : (theme?.awning[1] ?? "#ee5a3a");
       ctx.fillRect(i * 32, 0, 32, 64);
     }
   });
@@ -332,33 +371,60 @@ export function buildWorld(sim: Sim): World {
   lamp.position.set(W + 4.0, 3.05, 2.6);
   root.add(lamp);
 
-  // Dãy nhà phố phía sau: thấp và mỏng để không lấn át căn bếp.
-  const houses: [number, number, number, number, number][] = [
-    [-1.6, 2.3, 3.0, 0xf6b9ae, 0xb86a52],
-    [W * 0.33, 1.9, 4.0, 0xa8dcd2, 0x5f8f8a],
-    [W * 0.72, 2.5, 3.2, 0xf9e0a0, 0xc97a4e],
-    [W + 2.4, 2.0, 3.6, 0xd7c8f0, 0x7d6fa8],
-  ];
-  for (const [x, h, w, color, top] of houses) {
-    fixed.add(at(box(w, h, 0.9, color, 0.05), x, h / 2, -2.6));
-    fixed.add(at(box(w + 0.3, 0.16, 1.1, top, 0.05), x, h + 0.06, -2.6, 0.12));
-    for (let i = 0; i < 3; i++) {
-      const wx = x - w / 3 + (i * w) / 3;
-      if (i === 1) fixed.add(at(box(0.5, 0.95, 0.06, 0x7a4a2c, 0.03), wx, 0.48, -2.13));
-      fixed.add(at(box(0.46, 0.5, 0.06, 0xfff3dc, 0.02), wx, h * 0.68, -2.13), at(box(0.36, 0.4, 0.07, 0x5aa9c8, 0.02), wx, h * 0.68, -2.125));
+  if (theme) {
+    // Cảnh riêng của vùng đất: sông nước, biển đảo, rừng thông, phố cổ...
+    fixed.add(...theme.backdrop(W));
+    if (theme.water !== undefined) {
+      const water = new THREE.Mesh(new THREE.PlaneGeometry(90, 30), new THREE.MeshLambertMaterial({ color: theme.water }));
+      water.rotation.x = -Math.PI / 2;
+      water.position.set(W / 2, 0.004, -16.75);
+      water.receiveShadow = true;
+      root.add(water);
+      fixed.add(at(box(90, 0.03, 0.14, 0xffffff, 0.01), W / 2, 0.005, -1.75));
     }
-  }
-  for (let i = 0; i < 5; i++) {
-    const x = -2 + i * ((W + 6) / 4) + hash(i) * 1.2;
-    fixed.add(at(cyl(0.11, 0.15, 1.2, 0x8a5a33, 8), x, 0.6, -1.5));
-    fixed.add(at(ball(0.62, 0x4fa34a, 1, 0.9, 1, 12), x, 1.6, -1.5), at(ball(0.44, 0x6cc25a, 1, 0.9, 1, 10), x + 0.38, 1.36, -1.32));
+    // Đá tảng chắn lối ở những ô trống giữa bếp.
+    if (theme.gap === "rock") {
+      for (let r = 0; r < H; r++) {
+        for (let c = 0; c < W; c++) {
+          if (!isGap(c, r)) continue;
+          const k = c * 5 + r * 11;
+          fixed.add(
+            at(ball(0.46, 0x8f9a94, 1, 0.9 + hash(k) * 0.5, 1, 9), c + 0.5, 0.3, r + 0.5, 0, hash(k + 1) * 3, 0),
+            at(ball(0.26, 0x7d8a84, 1, 1.1, 1, 8), c + 0.28 + hash(k + 2) * 0.4, 0.2, r + 0.72),
+            at(cone(0.14, 0.5 + hash(k + 3) * 0.3, 0xa3aca6, 6), c + 0.3 + hash(k + 4) * 0.4, 0.75, r + 0.4),
+          );
+        }
+      }
+    }
+  } else {
+    // Dãy nhà phố phía sau: thấp và mỏng để không lấn át căn bếp.
+    const houses: [number, number, number, number, number][] = [
+      [-1.6, 2.3, 3.0, 0xf6b9ae, 0xb86a52],
+      [W * 0.33, 1.9, 4.0, 0xa8dcd2, 0x5f8f8a],
+      [W * 0.72, 2.5, 3.2, 0xf9e0a0, 0xc97a4e],
+      [W + 2.4, 2.0, 3.6, 0xd7c8f0, 0x7d6fa8],
+    ];
+    for (const [x, h, w, color, top] of houses) {
+      fixed.add(at(box(w, h, 0.9, color, 0.05), x, h / 2, -2.6));
+      fixed.add(at(box(w + 0.3, 0.16, 1.1, top, 0.05), x, h + 0.06, -2.6, 0.12));
+      for (let i = 0; i < 3; i++) {
+        const wx = x - w / 3 + (i * w) / 3;
+        if (i === 1) fixed.add(at(box(0.5, 0.95, 0.06, 0x7a4a2c, 0.03), wx, 0.48, -2.13));
+        fixed.add(at(box(0.46, 0.5, 0.06, 0xfff3dc, 0.02), wx, h * 0.68, -2.13), at(box(0.36, 0.4, 0.07, 0x5aa9c8, 0.02), wx, h * 0.68, -2.125));
+      }
+    }
+    for (let i = 0; i < 5; i++) {
+      const x = -2 + i * ((W + 6) / 4) + hash(i) * 1.2;
+      fixed.add(at(cyl(0.11, 0.15, 1.2, 0x8a5a33, 8), x, 0.6, -1.5));
+      fixed.add(at(ball(0.62, 0x4fa34a, 1, 0.9, 1, 12), x, 1.6, -1.5), at(ball(0.44, 0x6cc25a, 1, 0.9, 1, 10), x + 0.38, 1.36, -1.32));
+    }
   }
 
   root.add(bakeStatic(fixed));
   for (const v of stations) root.add(v.live);
 
   // ------------------------------------------------------------ đèn lồng
-  const lanternColors = [0xee5a3a, 0xffc93c, 0x2fb6a8, 0xf06aa8, 0xff9f43, 0x7b6fe0];
+  const lanternColors = theme?.lanterns ?? [0xee5a3a, 0xffc93c, 0x2fb6a8, 0xf06aa8, 0xff9f43, 0x7b6fe0];
   const count = Math.max(6, Math.round(W * 0.75));
   for (let i = 0; i < count; i++) {
     const t = i / (count - 1);

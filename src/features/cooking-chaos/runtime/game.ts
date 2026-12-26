@@ -1,4 +1,5 @@
 import { Sfx } from "../audio/sfx";
+import { landLevels, nextInLand } from "../data/lands";
 import { CHAOS_INFO, LEVELS } from "../data/levels";
 import { WARES } from "../data/ingredients";
 import { GuestView } from "../net/guest";
@@ -13,7 +14,7 @@ import { ui } from "../render/kit";
 import { Stage } from "../render/stage";
 import { Sim } from "../sim/world";
 import { NET_OFF, hud, recordKey, type Mode, type NetHud, type Result } from "../store";
-import type { ChefInput, SimEvent } from "../types";
+import type { ChefInput, LandId, SimEvent } from "../types";
 import { Input, keyLabels } from "./input";
 import { Overlay } from "./overlay";
 
@@ -156,9 +157,22 @@ export class Game {
     this.sfx.play("click");
   }
 
+  /** Từ menu vào chơi: ra bản đồ hành trình. Khách online thì tới thẳng vùng chủ phòng đang chọn. */
   openMap() {
     this.click();
-    hud.set({ screen: "map" });
+    hud.set({ screen: this.canLead() ? "lands" : "map" });
+  }
+
+  /** Chọn một vùng đất: mở bản đồ của vùng, trỏ sẵn vào màn đầu tiên chưa có sao. */
+  selectLand(id: LandId) {
+    if (!this.canLead()) return;
+    this.click();
+    const list = landLevels(id);
+    const progress = hud.get().progress;
+    const index = list.find((i) => starsOf(progress, LEVELS[i].id) === 0) ?? list[list.length - 1] ?? 0;
+    hud.set({ levelIndex: index, screen: "map" });
+    this.attract(index);
+    this.hostRoom?.setState({ level: index, intro: false, phase: "lobby" });
   }
 
   backToMenu() {
@@ -314,11 +328,23 @@ export class Game {
   next() {
     if (!this.canLead()) return;
     const s = hud.get();
-    if (s.levelIndex >= LEVELS.length - 1) return this.quit();
+    // Màn cuối của vùng đất: không có màn kế, quay về bản đồ.
+    const index = nextInLand(s.levelIndex);
+    if (index < 0) return this.quit();
     this.click();
-    hud.set({ levelIndex: s.levelIndex + 1, screen: "intro", result: null });
-    this.attract(s.levelIndex + 1);
-    this.hostRoom?.setState({ level: s.levelIndex + 1, intro: true, phase: "lobby" });
+    hud.set({ levelIndex: index, screen: "intro", result: null });
+    this.attract(index);
+    this.hostRoom?.setState({ level: index, intro: true, phase: "lobby" });
+  }
+
+  /** Rời màn vừa chơi (hoặc bản đồ vùng) để ra bản đồ hành trình chọn vùng đất khác. */
+  travel() {
+    if (!this.canLead()) return;
+    this.click();
+    const s = hud.get();
+    if (s.screen !== "map") this.toMap();
+    hud.set({ screen: "lands" });
+    this.hostRoom?.setState({ intro: false, phase: "lobby", pausedBy: -1 });
   }
 
   quit() {
@@ -387,7 +413,7 @@ export class Game {
     });
     // Có người vào, rời, hoặc đổi đầu bếp lúc đang ở menu: dựng lại bếp nền cho đúng người.
     const screen = hud.get().screen;
-    const idle = screen === "menu" || screen === "map" || screen === "intro";
+    const idle = screen === "menu" || screen === "lands" || screen === "map" || screen === "intro";
     if (idle && room.status === "open" && (skinsChanged || peerChanged)) this.attract(hud.get().levelIndex);
   }
 
@@ -408,7 +434,8 @@ export class Game {
 
   leaveRoom() {
     this.click();
-    const inGame = hud.get().screen !== "menu" && hud.get().screen !== "map";
+    const at = hud.get().screen;
+    const inGame = at !== "menu" && at !== "map" && at !== "lands";
     this.dropRoom();
     hud.set({ net: NET_OFF });
     if (inGame) this.toMap();
@@ -694,7 +721,7 @@ export class Game {
       this.ambient(sim, dt);
     }
 
-    const idle = screen === "menu" || screen === "map" || screen === "intro";
+    const idle = screen === "menu" || screen === "lands" || screen === "map" || screen === "intro";
     this.stage.frame(dt, sim, { idle });
     this.updatePrompts(sim, screen === "playing");
     this.overlay.update(dt, (x, y, z) => this.stage.project(x, y, z));
@@ -809,11 +836,13 @@ export class Game {
     let danger = false;
     for (const s of sim.stations) {
       if (s.kind !== "stove" || s.contents.length === 0) continue;
-      if (s.cookState === "cooking" || s.cookState === "done") cooking++;
-      if (s.cookState === "done") {
-        const ware = WARES[s.ware!];
-        if ((s.cook - ware.cookTime) / ware.burnTime > 0.5) danger = true;
-      }
+      const ware = WARES[s.ware!];
+      // Máy xay và phin không có lửa; lò than chỉ xèo khi có người quạt.
+      const hot = s.ware !== "blender" && s.ware !== "phin" && (ware.drive !== "work" || sim.chefs.some((c) => c.workOn === s.id));
+      if (hot && s.cookState !== "idle" && s.cookState !== "burnt") cooking++;
+      if (s.cookState === "done" && ware.burnTime > 0 && (s.cook - ware.cookTime) / ware.burnTime > 0.5) danger = true;
+      // Vỉ nướng chờ lật quá nửa thời hạn cũng réo còi như sắp khét.
+      if (s.cookState === "flip" && (s.cook - ware.cookTime / 2) / (ware.flip ?? 1) > 0.5) danger = true;
     }
     this.sfx.setSizzle(cooking);
     this.alarmT -= dt;
@@ -863,6 +892,21 @@ export class Game {
           break;
         case "cookDone":
           this.sfx.play("cookDone");
+          break;
+        case "flipWait": {
+          this.sfx.play("flipWait");
+          const s = sim.stations[e.station];
+          if (s) this.overlay.float("Lật đi!", s.c + 0.5, 2.0, s.r + 0.5, "info", 20);
+          break;
+        }
+        case "flip":
+          this.sfx.play("flip");
+          break;
+        case "wareStart":
+          this.sfx.play("blend");
+          break;
+        case "fan":
+          this.sfx.play("fan");
           break;
         case "burn": {
           this.sfx.play("burn");
@@ -955,7 +999,8 @@ export class Game {
       thiefScared: sim.stats.thiefScared,
       best,
       newBest: sim.score > (prev?.best ?? 0) && sim.score > 0,
-      hasNext: s.levelIndex < LEVELS.length - 1 && starsOf(progress, level.id) > 0,
+      hasNext: nextInLand(s.levelIndex) >= 0 && starsOf(progress, level.id) > 0,
+      landDone: nextInLand(s.levelIndex) < 0 && starsOf(progress, level.id) > 0,
     };
     hud.set({ screen: "results", result, progress, chaos: null });
     this.persist();

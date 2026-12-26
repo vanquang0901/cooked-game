@@ -1,11 +1,11 @@
 "use client";
 
 import { createContext, useContext, type ButtonHTMLAttributes, type ReactNode } from "react";
-import { INGS } from "../data/ingredients";
+import { INGS, PREPS, WARES } from "../data/ingredients";
 import type { Game } from "../runtime/game";
 import { keyLabels } from "../runtime/input";
 import { useHud, type Mode } from "../store";
-import type { Portion } from "../types";
+import type { Portion, PrepKind, WareKind } from "../types";
 import s from "./chaos.module.css";
 
 export const GameContext = createContext<Game | null>(null);
@@ -138,13 +138,17 @@ export const fmtTime = (t: number) => {
 };
 
 /** Các bước sơ chế của một nguyên liệu, để người chơi biết phải mang nó đi đâu. */
-export function prepSteps(p: Portion): string[] {
+export function prepSteps(p: Portion, wares?: WareKind[]): string[] {
   const def = INGS[p.ing];
   const steps: string[] = [];
-  if (def.chopTime > 0) steps.push("thái");
-  if (def.cookIn.length === 2) steps.push("chảo / nồi");
-  else if (def.cookIn[0] === "pan") steps.push("chảo");
-  else if (def.cookIn[0] === "pot") steps.push("nồi");
+  if (p.state === "raw") return steps;
+  if (def.prep && (p.state === "chopped" || def.cookFrom === "chopped")) steps.push(PREPS[def.prep.at].verb.toLowerCase());
+  if (p.state === "cooked") {
+    // Chỉ kể những dụng cụ có trong màn này: thịt nướng được ở sáu chỗ, nhưng mỗi bếp chỉ có một hai.
+    const here = wares ? def.cookIn.filter((w) => wares.includes(w)) : def.cookIn;
+    const list = (here.length ? here : def.cookIn).slice(0, 2).map((w) => WARES[w].name);
+    if (list.length) steps.push(list.join(" / "));
+  }
   return steps;
 }
 
@@ -152,8 +156,24 @@ function Keys({ children }: { children: ReactNode }) {
   return <span className="inline-flex items-center gap-1">{children}</span>;
 }
 
+/**
+ * Những việc phím Làm việc làm được, theo dụng cụ có trong màn: mỗi vùng đất thêm một động tác riêng
+ * (lật vỉ, bật máy xay, quạt than, giã cối...). Không truyền gì thì là bếp cơ bản chỉ có thớt.
+ */
+export function workHint(tools?: { preps: PrepKind[]; wares: WareKind[] }) {
+  const verbs: string[] = [];
+  for (const p of tools?.preps ?? (["board"] as PrepKind[])) verbs.push(PREPS[p].label);
+  for (const w of tools?.wares ?? []) {
+    const def = WARES[w];
+    if (def.flip) verbs.push("Lật");
+    else if (def.drive === "press") verbs.push("Bật máy");
+    else if (def.drive === "work") verbs.push("Quạt");
+  }
+  return [...new Set(verbs), "Rửa", "Ném đồ đang cầm"].join(" · ");
+}
+
 /** Bảng phím điều khiển theo chế độ chơi. Chỉ hiện trong thẻ giới thiệu màn và menu tạm dừng. */
-export function Controls({ mode }: { mode: Mode }) {
+export function Controls({ mode, work = workHint() }: { mode: Mode; work?: string }) {
   const players = mode === "duo" ? [0, 1] : [0];
   return (
     <div className={`grid gap-3 ${mode === "duo" ? "sm:grid-cols-2" : ""}`}>
@@ -183,7 +203,7 @@ export function Controls({ mode }: { mode: Mode }) {
               <Keys>
                 <span className={s.key}>{k.work}</span>
               </Keys>
-              <span>Thái · Rửa · Ném đồ đang cầm</span>
+              <span>{work}</span>
               <Keys>
                 <span className={s.key}>{k.dash}</span>
               </Keys>

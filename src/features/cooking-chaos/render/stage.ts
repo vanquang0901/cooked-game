@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { WARES } from "../data/ingredients";
+import { INGS, WARES } from "../data/ingredients";
 import type { Sim } from "../sim/world";
 import type { Chef, Item, SimEvent } from "../types";
 import { CharAnim, PLAYER_COLORS, SKINS, buildCharacter, customerSkin, type Pose, type Rig } from "./characters";
@@ -52,13 +52,6 @@ function lerpAngle(a: number, b: number, t: number) {
   return a + d * t;
 }
 
-const ING_TINT: Record<string, number> = {
-  rau: 0x7ccb5a,
-  tomato: 0xe8452f,
-  cucumber: 0xbfe39a,
-  meat: 0xe26a6a,
-};
-
 /**
  * Sân khấu 3D: sở hữu renderer, camera và mọi vật thể hiển thị.
  * Không chứa luật chơi. Mỗi khung hình nó đọc trạng thái từ Sim rồi chép lên các model.
@@ -92,6 +85,8 @@ export class Stage {
   private steamT = 0;
   private bellT = 0;
   private bg = new THREE.Color();
+  private tint = new THREE.Color();
+  private tintOne = new THREE.Color();
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -257,7 +252,9 @@ export class Stage {
           break;
         case "chop": {
           const s = sim.stations[e.station];
-          this.fx.puff({ x: s.c + 0.5, y: 1.05, z: s.r + 0.5, color: ING_TINT[e.ing] ?? 0xffffff, count: 4, speed: 1.6, up: 1.8, gravity: 9, size: 0.045, life: 0.45 });
+          const v = world.stations[e.station];
+          this.fx.puff({ x: v.itemX, y: v.top + 0.1, z: v.itemZ, color: INGS[e.ing].tint, count: 4, speed: 1.6, up: 1.8, gravity: 9, size: 0.045, life: 0.45 });
+          if (s.kind === "mortar") v.kick = 1;
           break;
         }
         case "chopDone": {
@@ -283,7 +280,30 @@ export class Stage {
         }
         case "cookDone": {
           const s = sim.stations[e.station];
-          this.sparkle(s.c + 0.5, 1.5, s.r + 0.5, 0x9df29a);
+          this.sparkle(s.c + 0.5, (world.stations[e.station].look?.steamY ?? 1.1) + 0.4, s.r + 0.5, 0x9df29a);
+          break;
+        }
+        case "flipWait": {
+          const s = sim.stations[e.station];
+          this.sparkle(s.c + 0.5, 1.35, s.r + 0.5, 0xffd447, 6);
+          break;
+        }
+        case "flip": {
+          const s = sim.stations[e.station];
+          this.chefs[e.chef]?.anim.bounce();
+          world.stations[e.station].kick = 1;
+          this.fx.puff({ x: s.c + 0.5, y: 1.1, z: s.r + 0.5, color: 0xffb347, count: 8, speed: 1.5, up: 1.6, gravity: 6, size: 0.04, life: 0.45 });
+          this.fx.puff({ x: s.c + 0.5, y: 1.1, z: s.r + 0.5, color: 0xffffff, count: 4, speed: 0.6, up: 1.2, size: 0.07, grow: 0.1, life: 0.6 });
+          break;
+        }
+        case "wareStart": {
+          const s = sim.stations[e.station];
+          this.sparkle(s.c + 0.5, 1.6, s.r + 0.5, 0x9fe3ff, 7);
+          break;
+        }
+        case "fan": {
+          const s = sim.stations[e.station];
+          this.fx.puff({ x: s.c + 0.5, y: 1.0, z: s.r + 0.5, color: 0xffa040, count: 2, speed: 1.3, up: 1.7, gravity: 3, size: 0.03, life: 0.5, spread: 0.2 });
           break;
         }
         case "burn": {
@@ -549,16 +569,26 @@ export class Stage {
       const z = s.r + 0.5;
 
       if (s.item) {
-        this.showItem(s.item, x, v.top, z, v.live.rotation.y + (s.item.kind === "ing" ? 0.4 : 0), dt);
+        this.showItem(s.item, v.itemX, v.top, v.itemZ, v.live.rotation.y + (s.item.kind === "ing" ? 0.4 : 0), dt);
       }
 
       switch (s.kind) {
-        case "board": {
+        case "board":
+        case "grinder":
+        case "mortar": {
           const it = s.item;
           const b = this.bars.get(s.id);
           const chopping = it?.kind === "ing" && it.chop > 0;
-          if (chopping) this.setBar(this.bar(s.id, x, 1.75, z), it.chop, 0x5bd16a);
+          if (chopping) this.setBar(this.bar(s.id, x, s.kind === "board" ? 1.75 : 1.95, z), it.chop, 0x5bd16a);
           else if (b) this.setBar(b, 0, 0x5bd16a, false);
+          if (s.kind === "grinder" && v.spin && sim.chefs.some((c) => c.workOn === s.id)) v.spin.rotation.y -= dt * 9;
+          if (s.kind === "mortar" && v.spin) {
+            // Chày: nằm tựa miệng cối, mỗi nhát giã thì dựng thẳng và nện xuống giữa cối.
+            v.kick = Math.max(0, v.kick - dt * 4.5);
+            const k = v.kick;
+            v.spin.position.set(0.2 * (1 - k), 1.3 - 0.16 * Math.sin(k * Math.PI) - 0.06 * k, -0.16 * (1 - k));
+            v.spin.rotation.set(0.25 * (1 - k), 0, -0.45 * (1 - k));
+          }
           break;
         }
         case "sink": {
@@ -579,22 +609,30 @@ export class Stage {
           }
           break;
         case "stove":
-          this.syncStove(v, sim, steam, bigfire);
+          this.syncStove(v, sim, dt, steam, bigfire);
           break;
       }
     }
   }
 
-  private syncStove(v: StationView, sim: Sim, steam: boolean, bigfire: boolean) {
+  private syncStove(v: StationView, sim: Sim, dt: number, steam: boolean, bigfire: boolean) {
     const s = v.station;
     const x = s.c + 0.5;
     const z = s.r + 0.5;
     const ware = WARES[s.ware!];
-    const on = s.contents.length > 0 && s.cookState !== "burnt";
-    const isPot = s.ware === "pot";
+    const look = v.look!;
+    const n = s.contents.length;
+    const burnt = s.cookState === "burnt";
+    const done = s.cookState === "done";
+    const worked = ware.drive === "work" && sim.chefs.some((c) => c.workOn === s.id);
+    // Đang thật sự chín dần: bếp tự nấu thì cứ có đồ là chín, lò than phải có người quạt.
+    const cooking = ware.drive === "work" ? worked : s.cookState === "cooking" || s.cookState === "flip" || s.cookState === "side2";
+    // Lửa: bếp thường cháy suốt khi có đồ, lò than chỉ rực lên lúc quạt, máy xay và phin không có lửa.
+    const on = ware.drive === "work" ? worked : n > 0 && !burnt;
 
     if (v.burner) {
-      (v.burner.material as THREE.MeshLambertMaterial).emissiveIntensity = on ? 1.6 + Math.sin(this.time * 20) * 0.3 : 0;
+      const idleGlow = ware.drive === "work" && n > 0 && !burnt ? 0.35 : 0;
+      (v.burner.material as THREE.MeshLambertMaterial).emissiveIntensity = on ? 1.6 + Math.sin(this.time * 20) * 0.3 : idleGlow;
     }
     v.flames.forEach((f, i) => {
       f.visible = on;
@@ -602,56 +640,93 @@ export class Stage {
       f.scale.set(bigfire ? 1.5 : 1, flick * (bigfire ? 2.6 : 1), bigfire ? 1.5 : 1);
     });
 
+    // Bộ phận chuyển động: lưỡi máy xay quay và cối rung, quạt nan phe phẩy.
+    if (s.ware === "blender") {
+      const run = s.cookState === "cooking";
+      if (v.spin && run) v.spin.rotation.y += dt * 42;
+      if (v.shake) v.shake.position.x = run ? Math.sin(this.time * 70) * 0.008 : 0;
+    } else if (s.ware === "brazier" && v.spin) {
+      v.spin.rotation.x = (v.spin.userData.rest as number) + (worked ? Math.sin(this.time * 17) * 0.55 : 0);
+    }
+
     const key = `${s.cookState}:${s.contents.map((p) => `${p.ing}.${p.state}`).join(",")}`;
     if (key !== v.contentsKey && v.wareContents) {
       v.contentsKey = key;
       v.wareContents.clear();
-      const n = s.contents.length;
       s.contents.forEach((p, i) => {
         const m = shadows(buildIng(p.ing, p.state), false, false);
         const a = (i / Math.max(1, n)) * Math.PI * 2 + 0.6;
-        const r = n > 1 ? 0.12 : 0;
-        m.scale.setScalar(isPot ? (n > 1 ? 0.6 : 0.8) : 0.95);
-        m.position.set(Math.cos(a) * r, isPot ? -0.03 : 0, Math.sin(a) * r);
+        const r = n > 1 ? look.spread : 0;
+        m.scale.setScalar(n > 1 ? look.many : look.one);
+        m.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
         m.rotation.y = i * 1.3;
         v.wareContents!.add(m);
       });
       if (v.liquid) {
         const mat = v.liquid.material as THREE.MeshLambertMaterial;
-        mat.color.set(s.cookState === "burnt" ? 0x3a2c24 : n > 0 ? 0xdcae6a : 0x9bd3ee);
+        if (burnt) mat.color.set(0x3a2c24);
+        else if (look.liquid === "tint" && n > 0) {
+          // Sinh tố mang màu trộn của những thứ bỏ vào cối.
+          this.tint.setRGB(0, 0, 0);
+          for (const p of s.contents) this.tint.add(this.tintOne.set(INGS[p.ing].tint).multiplyScalar(1 / n));
+          mat.color.copy(this.tint);
+        } else mat.color.set(n > 0 ? look.liquidFull : look.liquidEmpty);
       }
     }
-    if (v.wareContents && on) {
-      v.wareContents.position.y = (isPot ? 1.21 : 0.995) + Math.sin(this.time * 14) * 0.006;
+    const progress = done ? 1 : s.cookState === "idle" ? 0 : Math.min(1, s.cook / ware.cookTime);
+    if (v.wareContents) {
+      // Máy xay: bật máy là trái cây tan thành sinh tố. Phin: pha xong chỉ còn ly cà phê.
+      const blended = look.liquid === "tint" && s.cookState !== "idle" && !burnt;
+      v.wareContents.visible = !blended && !(look.hideDone && done);
+      v.kick = s.kind === "stove" ? Math.max(0, v.kick - dt * 3.5) : v.kick;
+      v.wareContents.position.y = look.y + (cooking ? Math.sin(this.time * 14) * 0.006 : 0) + Math.sin(v.kick * Math.PI) * 0.22;
+      v.wareContents.rotation.x = v.kick * Math.PI;
+    }
+    if (v.liquid && look.liquid === "tint") {
+      v.liquid.visible = n > 0 && s.cookState !== "idle" && !burnt;
+      v.liquid.scale.y = 0.3 + 0.5 * progress;
+    } else if (v.liquid && look.liquid === "fill") {
+      v.liquid.visible = progress > 0.03;
+      v.liquid.scale.y = Math.max(0.03, progress * 0.88);
     }
 
-    const topY = isPot ? 1.3 : 1.05;
-    if (steam && s.contents.length > 0) {
-      if (s.cookState === "burnt") {
-        this.fx.puff({ x, y: topY, z, color: 0x3a3230, count: 1, speed: 0.25, up: 1.3, size: 0.11, grow: 0.16, life: 1.3, spread: 0.12, drag: 0.6 });
-      } else if (s.cookState === "cooking") {
-        this.fx.puff({ x, y: topY, z, color: 0xffffff, count: 1, speed: 0.2, up: 1.0, size: 0.06, grow: 0.08, life: 0.9, spread: 0.12, drag: 0.6 });
-      } else if (s.cookState === "done") {
-        const danger = (s.cook - ware.cookTime) / ware.burnTime;
-        this.fx.puff({ x, y: topY, z, color: danger > 0.5 ? 0x77706c : 0xffffff, count: 1, speed: 0.2, up: 1.2, size: 0.07 + danger * 0.05, grow: 0.1, life: 1.0, spread: 0.12, drag: 0.6 });
+    if (steam && n > 0 && look.steam !== null) {
+      const y = look.steamY;
+      if (burnt) {
+        this.fx.puff({ x, y, z, color: 0x3a3230, count: 1, speed: 0.25, up: 1.3, size: 0.11, grow: 0.16, life: 1.3, spread: 0.12, drag: 0.6 });
+      } else if (cooking) {
+        this.fx.puff({ x, y, z, color: look.steam, count: s.ware === "steamer" ? 2 : 1, speed: 0.2, up: 1.0, size: 0.06, grow: 0.08, life: 0.9, spread: 0.14, drag: 0.6 });
+      } else if (done) {
+        const danger = ware.burnTime > 0 ? (s.cook - ware.cookTime) / ware.burnTime : 0;
+        this.fx.puff({ x, y, z, color: danger > 0.5 ? 0x77706c : look.steam, count: 1, speed: 0.2, up: 1.2, size: 0.07 + danger * 0.05, grow: 0.1, life: 1.0, spread: 0.12, drag: 0.6 });
       }
     }
 
     const existing = this.bars.get(s.id);
-    if (s.contents.length === 0) {
+    if (n === 0) {
       if (existing) {
         this.setBar(existing, 0, 0xffffff, false);
         this.setBubble(existing, []);
       }
       return;
     }
-    const b = this.bar(s.id, x, isPot ? 2.05 : 1.72, z);
+    const b = this.bar(s.id, x, look.barY, z);
     const icons = s.contents.map((p) => (p.state === "burnt" ? "ing:burnt" : `ing:${p.ing}:${p.state}`));
-    this.setBubble(b, icons);
-    if (s.cookState === "cooking") {
-      this.setBar(b, s.cook / ware.cookTime, 0xff9f43);
-    } else if (s.cookState === "done") {
-      const danger = (s.cook - ware.cookTime) / ware.burnTime;
+    // Nhắc việc phải tự tay làm: lật vỉ, bật máy, quạt than.
+    const todo =
+      s.cookState === "flip" ? "ui:flip" : ware.drive === "press" && s.cookState === "idle" ? "ui:power" : ware.drive === "work" && !done && !burnt && !worked ? "ui:fan" : null;
+    this.setBubble(b, todo ? [...icons, todo] : icons);
+    if (b.bubble) b.bubble.position.x = 0;
+    if (s.cookState === "flip") {
+      // Thanh vàng tụt dần: còn bấy nhiêu thời gian để lật trước khi cháy mặt.
+      const left = 1 - (s.cook - ware.cookTime / 2) / (ware.flip ?? 1);
+      const blink = Math.sin(this.time * (left < 0.4 ? 26 : 14)) > 0;
+      this.setBar(b, left, blink ? 0xffffff : left < 0.4 ? 0xee5a3a : 0xffd447);
+      if (b.bubble) b.bubble.position.x = Math.sin(this.time * 40) * 0.02;
+    } else if (s.cookState === "cooking" || s.cookState === "side2") {
+      this.setBar(b, s.cook / ware.cookTime, ware.drive === "work" && !worked ? 0xb9a58a : 0xff9f43);
+    } else if (done) {
+      const danger = ware.burnTime > 0 ? (s.cook - ware.cookTime) / ware.burnTime : 0;
       const blink = danger > 0.5 && Math.sin(this.time * (danger > 0.8 ? 26 : 14)) > 0;
       this.setBar(b, 1 - danger, blink ? 0xffffff : danger > 0.5 ? 0xee5a3a : 0x5bd16a);
       if (b.bubble) b.bubble.position.x = danger > 0.5 ? Math.sin(this.time * 40) * 0.02 : 0;

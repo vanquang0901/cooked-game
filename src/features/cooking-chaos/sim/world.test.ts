@@ -10,6 +10,7 @@ const DT = 1 / 60;
 
 const BASE: LevelDef = {
   id: "test",
+  land: "saigon",
   name: "Test",
   tagline: "",
   tip: "",
@@ -284,7 +285,8 @@ describe("dữ liệu màn chơi", () => {
         for (const p of RECIPES[id].contents) {
           expect(crates.has(p.ing), `thiếu thùng ${p.ing} cho ${id}`).toBe(true);
           const def = INGS[p.ing];
-          if (def.chopTime > 0) expect(sim.stations.some((s) => s.kind === "board")).toBe(true);
+          const needsPrep = p.state === "chopped" || (p.state === "cooked" && def.cookFrom === "chopped");
+          if (needsPrep) expect(sim.stations.some((s) => s.kind === def.prep!.at), `thiếu ${def.prep!.at} cho ${p.ing}`).toBe(true);
           if (def.cookIn.length) expect(def.cookIn.some((w) => wares.has(w)), `thiếu bếp cho ${p.ing}`).toBe(true);
         }
       }
