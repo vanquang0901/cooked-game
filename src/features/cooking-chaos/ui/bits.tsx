@@ -1,0 +1,197 @@
+"use client";
+
+import { createContext, useContext, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { INGS } from "../data/ingredients";
+import type { Game } from "../runtime/game";
+import { keyLabels } from "../runtime/input";
+import { useHud, type Mode } from "../store";
+import type { Portion } from "../types";
+import s from "./chaos.module.css";
+
+export const GameContext = createContext<Game | null>(null);
+
+export function useGame() {
+  const game = useContext(GameContext);
+  if (!game) throw new Error("Game chưa sẵn sàng");
+  return game;
+}
+
+/** Icon chụp từ model 3D (món ăn, nguyên liệu, chân dung đầu bếp). */
+export function Art({ name, size, className = "" }: { name: string; size: number | string; className?: string }) {
+  const url = useHud((h) => h.icons[name]);
+  const style = { width: size, height: size };
+  if (!url) return <span className={`inline-block shrink-0 ${className}`} style={style} />;
+  return (
+    // eslint-disable-next-line @next/next/no-img-element -- data URL sinh lúc chạy, next/image không tối ưu được
+    <img src={url} alt="" draggable={false} className={`pointer-events-none shrink-0 select-none ${className}`} style={style} />
+  );
+}
+
+export function Btn({
+  tone = "plain",
+  className = "",
+  children,
+  ...rest
+}: ButtonHTMLAttributes<HTMLButtonElement> & { tone?: "plain" | "primary" | "green" }) {
+  const toneClass = tone === "primary" ? s.primary : tone === "green" ? s.green : "";
+  return (
+    <button type="button" className={`${s.btn} ${toneClass} ${className}`} {...rest}>
+      {children}
+    </button>
+  );
+}
+
+export function Coin({ size = 28 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden className="shrink-0">
+      <circle cx="16" cy="17" r="13" fill="#b8791d" />
+      <circle cx="16" cy="15" r="13" fill="#ffd447" stroke="#5a3a22" strokeWidth="2.5" />
+      <circle cx="16" cy="15" r="8.5" fill="none" stroke="#f0a92c" strokeWidth="2.5" />
+      <path d="M12 9.5h6.5M16 9v2.5m-1.5 3.5a2.6 2.6 0 1 0 5.2 0 2.6 2.6 0 0 0-5.2 0Zm5.2-3.5V19M13.5 21.5h6" fill="none" stroke="#8a5a14" strokeWidth="1.9" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function Clock({ size = 26 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden className="shrink-0">
+      <rect x="13" y="1.5" width="6" height="5" rx="1.5" fill="#5a3a22" />
+      <circle cx="16" cy="18" r="12" fill="#fff" stroke="#5a3a22" strokeWidth="3" />
+      <path d="M16 11v7.5l4.5 3" fill="none" stroke="#ee5a3a" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+export function Star({ on, size = 28, className = "" }: { on: boolean; size?: number; className?: string }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden className={`shrink-0 ${className}`}>
+      <path
+        d="M16 2.6l4 8.5 9.3 1.2-6.8 6.4 1.8 9.2L16 23.3l-8.3 4.6 1.8-9.2-6.8-6.4L12 11.1z"
+        fill={on ? "#ffd447" : "#e9dcc4"}
+        stroke={on ? "#5a3a22" : "#b9a88c"}
+        strokeWidth="2.6"
+        strokeLinejoin="round"
+      />
+      {on && <path d="M11.2 13.4l3-.5 1.3-2.8" fill="none" stroke="#fff6c8" strokeWidth="2" strokeLinecap="round" />}
+    </svg>
+  );
+}
+
+export function Stars({ count, size = 22 }: { count: number; size?: number }) {
+  return (
+    <span className="inline-flex" aria-label={`${count} trên 3 sao`}>
+      {[0, 1, 2].map((i) => (
+        <Star key={i} on={i < count} size={size} />
+      ))}
+    </span>
+  );
+}
+
+export function PauseIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden>
+      <rect x="3.5" y="3" width="4.5" height="14" rx="1.5" fill="currentColor" />
+      <rect x="12" y="3" width="4.5" height="14" rx="1.5" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function SoundIcon({ muted }: { muted: boolean }) {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor" />
+      {muted ? <path d="M16 9l5 6m0-6l-5 6" /> : <path d="M16 8.5a5 5 0 0 1 0 7m2.8-9.8a9 9 0 0 1 0 12.6" />}
+    </svg>
+  );
+}
+
+export function LockIcon({ size = 30 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden>
+      <path d="M10 15v-4a6 6 0 0 1 12 0v4" fill="none" stroke="#5a3a22" strokeWidth="3.4" strokeLinecap="round" />
+      <rect x="6.5" y="14" width="19" height="14" rx="4" fill="#ffd447" stroke="#5a3a22" strokeWidth="3" />
+      <circle cx="16" cy="21" r="2.4" fill="#5a3a22" />
+    </svg>
+  );
+}
+
+export function SoundButton() {
+  const game = useGame();
+  const muted = useHud((h) => h.muted);
+  return (
+    <button
+      type="button"
+      className={`${s.btn} ${s.round}`}
+      onClick={() => game.toggleMute()}
+      aria-label={muted ? "Bật âm thanh" : "Tắt âm thanh"}
+      aria-pressed={muted}
+      title="Âm thanh (M)"
+    >
+      <SoundIcon muted={muted} />
+    </button>
+  );
+}
+
+export const fmtTime = (t: number) => {
+  const sec = Math.max(0, Math.ceil(t));
+  return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+};
+
+/** Các bước sơ chế của một nguyên liệu, để người chơi biết phải mang nó đi đâu. */
+export function prepSteps(p: Portion): string[] {
+  const def = INGS[p.ing];
+  const steps: string[] = [];
+  if (def.chopTime > 0) steps.push("thái");
+  if (def.cookIn.length === 2) steps.push("chảo / nồi");
+  else if (def.cookIn[0] === "pan") steps.push("chảo");
+  else if (def.cookIn[0] === "pot") steps.push("nồi");
+  return steps;
+}
+
+function Keys({ children }: { children: ReactNode }) {
+  return <span className="inline-flex items-center gap-1">{children}</span>;
+}
+
+/** Bảng phím điều khiển theo chế độ chơi. Chỉ hiện trong thẻ giới thiệu màn và menu tạm dừng. */
+export function Controls({ mode }: { mode: Mode }) {
+  const players = mode === "duo" ? [0, 1] : [0];
+  return (
+    <div className={`grid gap-3 ${mode === "duo" ? "sm:grid-cols-2" : ""}`}>
+      {players.map((p) => {
+        const k = keyLabels(mode, p);
+        const move = mode === "solo" ? ["W", "A", "S", "D"] : p === 0 ? ["W", "A", "S", "D"] : ["↑", "←", "↓", "→"];
+        return (
+          <div key={p} className="rounded-2xl bg-[#fff3dc] px-3 py-2.5 text-[14px] font-bold leading-none">
+            {mode === "duo" && (
+              <div className="mb-2 text-[13px] font-extrabold uppercase tracking-wide" style={{ color: p === 0 ? "#ee5a3a" : "#3d8bd6" }}>
+                Người chơi {p + 1}
+              </div>
+            )}
+            <div className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2">
+              <Keys>
+                {move.map((m) => (
+                  <span key={m} className={s.key}>
+                    {m}
+                  </span>
+                ))}
+              </Keys>
+              <span>Di chuyển</span>
+              <Keys>
+                <span className={s.key}>{k.grab}</span>
+              </Keys>
+              <span>Lấy · Đặt · Giao món</span>
+              <Keys>
+                <span className={s.key}>{k.work}</span>
+              </Keys>
+              <span>Thái · Rửa · Ném đồ đang cầm</span>
+              <Keys>
+                <span className={s.key}>{k.dash}</span>
+              </Keys>
+              <span>Lướt nhanh</span>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}

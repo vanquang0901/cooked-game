@@ -1,0 +1,161 @@
+import type { ChaosId, IngId, LevelDef, StationKind, WareKind } from "../types";
+
+/**
+ * Chú giải bản đồ:
+ *   .  sàn            (khoảng trắng) ngoài bếp
+ *   #  bàn trống      B  thớt            F  bếp + chảo      P  bếp + nồi
+ *   K  bồn rửa        L  giá đĩa sạch    W  quầy giao món   D  khay đĩa bẩn
+ *   T  thùng rác      1 2  vị trí xuất phát
+ *   thùng nguyên liệu: r rau, t cà chua, c dưa leo, m thịt, b bánh mì,
+ *                      n bánh phở, g gạo, e trứng
+ */
+export const CRATE_CHARS: Record<string, IngId> = {
+  r: "rau",
+  t: "tomato",
+  c: "cucumber",
+  m: "meat",
+  b: "bread",
+  n: "noodle",
+  g: "rice",
+  e: "egg",
+};
+
+export const STATION_CHARS: Record<string, { kind: StationKind; ware?: WareKind }> = {
+  "#": { kind: "counter" },
+  B: { kind: "board" },
+  F: { kind: "stove", ware: "pan" },
+  P: { kind: "stove", ware: "pot" },
+  K: { kind: "sink" },
+  L: { kind: "rack" },
+  W: { kind: "window" },
+  D: { kind: "return" },
+  T: { kind: "trash" },
+};
+
+export const CHAOS_INFO: Record<ChaosId, { name: string; desc: string; duration: number; color: string }> = {
+  rush: { name: "Giờ cao điểm!", desc: "Khách ùa tới, tiền tip nhân đôi", duration: 20, color: "#ff9f43" },
+  thief: { name: "Chôm Chôm ghé thăm!", desc: "Đuổi hoặc ném đồ vào gấu mèo trộm", duration: 30, color: "#8e7cc3" },
+  blackout: { name: "Mất điện!", desc: "Cả phố tối om, nấu theo trí nhớ nào", duration: 15, color: "#34495e" },
+  slippery: { name: "Sàn trơn!", desc: "Ai đó làm đổ nước mắm rồi", duration: 15, color: "#48b5c4" },
+  bigfire: { name: "Lửa lớn!", desc: "Bếp cháy rực, chín nhanh và khét cũng nhanh", duration: 16, color: "#ee5a3a" },
+  vip: { name: "Khách VIP!", desc: "Đơn vàng trả gấp ba, nhưng rất nóng ruột", duration: 5, color: "#f1c40f" },
+};
+
+export const LEVELS: LevelDef[] = [
+  {
+    id: "sang-som",
+    name: "Sáng tinh mơ",
+    tagline: "Gỏi rau mở hàng",
+    tip: "Lấy rau củ từ thùng, thái trên thớt, xếp lên đĩa sạch rồi mang ra quầy giao.",
+    map: [
+      "#rtc#BB#LK#",
+      "#.........W",
+      "#.........D",
+      "T...###...#",
+      "#.1.....2.#",
+      "#.........#",
+    ],
+    time: 150,
+    recipes: ["goi", "goi_dua"],
+    plates: 3,
+    orderEvery: [13, 17],
+    patience: 62,
+    maxOrders: 4,
+    chaos: null,
+    stars: [50, 120, 200],
+    mood: "morning",
+  },
+  {
+    id: "trua-nang",
+    name: "Trưa nắng",
+    tagline: "Bánh mì nóng giòn",
+    tip: "Món mới: chảo rán! Trứng cho thẳng vào chảo, thịt phải thái trước. Chín rồi thì đem đĩa tới múc, để lâu là khét.",
+    map: [
+      "#be#FF#BB#mc#",
+      "L...........W",
+      "K...........D",
+      "#....##.....#",
+      "T.1......2..#",
+      "#...........#",
+    ],
+    time: 165,
+    recipes: ["banhmi_trung", "banhmi_thit"],
+    plates: 3,
+    orderEvery: [14, 18],
+    patience: 68,
+    maxOrders: 4,
+    chaos: { pool: ["rush"], first: 45, every: [34, 42] },
+    stars: [70, 160, 250],
+    mood: "noon",
+  },
+  {
+    id: "xe-chieu",
+    name: "Xế chiều",
+    tagline: "Cơm tấm khói bay",
+    tip: "Món mới: nồi cơm! Coi chừng Chôm Chôm, con gấu mèo chuyên chôm đồ. Chạy tới đuổi hoặc ném đồ trúng nó.",
+    map: [
+      "#gm#PP#FF#ec#",
+      "#...........W",
+      "B...........D",
+      "B...#LK#....#",
+      "#.1.......2.T",
+      "#b..........#",
+    ],
+    time: 180,
+    recipes: ["comtam", "comtam_trung", "banhmi_trung"],
+    plates: 4,
+    orderEvery: [15, 19],
+    patience: 76,
+    maxOrders: 4,
+    chaos: { pool: ["thief", "rush", "bigfire"], first: 40, every: [30, 38] },
+    stars: [90, 190, 290],
+    mood: "sunset",
+  },
+  {
+    id: "pho-dem",
+    name: "Phố đêm",
+    tagline: "Phở bò nghi ngút",
+    tip: "Phở cần bánh phở và thịt thái nấu trong nồi, thêm rau thái. Bếp bị ngăn đôi, hãy ném nguyên liệu qua cho nhanh!",
+    map: [
+      "#nm#PP#FBrct#",
+      "#.....#.....W",
+      "B.....#.....D",
+      "B...........T",
+      "#..1..#..2..K",
+      "#g....#.....L",
+    ],
+    time: 190,
+    recipes: ["pho", "comtam", "goi_dua"],
+    plates: 4,
+    orderEvery: [15, 19],
+    patience: 80,
+    maxOrders: 4,
+    chaos: { pool: ["blackout", "thief", "bigfire", "vip"], first: 38, every: [28, 36] },
+    stars: [100, 210, 320],
+    mood: "night",
+  },
+  {
+    id: "dai-tiec",
+    name: "Đại tiệc hỗn loạn",
+    tagline: "Đêm hội đèn lồng",
+    tip: "Tất cả cùng lúc: mọi món, mọi rắc rối. Giữ chuỗi giao món liên tiếp để hốt tip thật đậm!",
+    map: [
+      "#nmg#PP#FF#ebc#",
+      "#.............W",
+      "#.............D",
+      "B..#rt#.####..#",
+      "B.............K",
+      "#.1.........2.L",
+      "T.............#",
+    ],
+    time: 210,
+    recipes: ["pho", "comtam_trung", "banhmi_thit", "goi"],
+    plates: 4,
+    orderEvery: [14, 18],
+    patience: 82,
+    maxOrders: 5,
+    chaos: { pool: ["rush", "thief", "blackout", "slippery", "bigfire", "vip"], first: 30, every: [24, 32] },
+    stars: [130, 260, 400],
+    mood: "festival",
+  },
+];

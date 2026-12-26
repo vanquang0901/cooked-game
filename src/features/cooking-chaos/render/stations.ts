@@ -1,0 +1,306 @@
+import * as THREE from "three";
+import type { IngId, Station } from "../types";
+import { buildCleanPlate, buildIng } from "./food";
+import { PALETTE, at, ball, box, cone, cyl, dome, group, hash, mat, torus } from "./kit";
+
+/**
+ * Model các trạm trong bếp. Mỗi trạm tách thành hai phần:
+ *  - fixed: thân bàn và đồ trang trí đứng yên, sẽ được gộp lưới để vẽ nhanh;
+ *  - live: phần chuyển động hoặc đổi theo trạng thái (lửa, đồ trong nồi, đĩa trên giá...).
+ */
+export interface StationView {
+  station: Station;
+  fixed: THREE.Group;
+  live: THREE.Group;
+  /** Cao độ mặt đặt đồ. */
+  top: number;
+  flames: THREE.Object3D[];
+  burner: THREE.Mesh | null;
+  /** Nơi hiển thị nguyên liệu trong nồi/chảo. */
+  wareContents: THREE.Group | null;
+  liquid: THREE.Mesh | null;
+  rackPlates: THREE.Object3D[];
+  sinkPlates: THREE.Object3D[];
+  water: THREE.Mesh | null;
+  bell: THREE.Object3D | null;
+  contentsKey: string;
+}
+
+const FACE_ROT = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
+
+function counterBody(top: number = PALETTE.cream, bodyColor: number = PALETTE.wood) {
+  return group(
+    at(box(0.94, 0.1, 0.94, PALETTE.woodDark, 0.01), 0, 0.05, 0),
+    at(box(1, 0.73, 1, bodyColor, 0.035), 0, 0.465, 0),
+    at(box(1.02, 0.09, 1.02, top, 0.035), 0, 0.855, 0),
+  );
+}
+
+function drawerFront() {
+  return group(
+    at(box(0.74, 0.24, 0.03, PALETTE.woodLight, 0.012), 0, 0.58, 0.495),
+    at(box(0.22, 0.045, 0.03, PALETTE.woodDark, 0.012), 0, 0.58, 0.515),
+    at(box(0.74, 0.26, 0.03, PALETTE.woodLight, 0.012), 0, 0.28, 0.495),
+    at(box(0.22, 0.045, 0.03, PALETTE.woodDark, 0.012), 0, 0.28, 0.515),
+  );
+}
+
+function cratePile(ing: IngId) {
+  const g = group();
+  if (ing === "bread") {
+    for (let i = 0; i < 5; i++) {
+      const b = buildIng("bread", "raw");
+      b.scale.setScalar(1.05);
+      g.add(at(b, -0.26 + i * 0.13, 0.86 + hash(i) * 0.06, (hash(i + 3) - 0.5) * 0.3, 0, hash(i) * 2, Math.PI / 2 + (hash(i + 7) - 0.5) * 0.5));
+    }
+    return g;
+  }
+  if (ing === "egg") {
+    g.add(at(box(0.84, 0.06, 0.84, 0xcdb89a, 0.02), 0, 0.84, 0));
+    for (let i = 0; i < 9; i++) {
+      const e = buildIng("egg", "raw");
+      e.scale.setScalar(0.82);
+      g.add(at(e, -0.25 + (i % 3) * 0.25, 0.83, -0.25 + Math.floor(i / 3) * 0.25));
+    }
+    return g;
+  }
+  if (ing === "rice") {
+    const sack = buildIng("rice", "raw");
+    sack.scale.setScalar(2.1);
+    g.add(at(sack, 0, 0.62, 0));
+    g.add(at(cyl(0.05, 0.03, 0.2, PALETTE.woodLight, 8), 0.12, 1.36, 0.02, 0, 0, -0.5));
+    return g;
+  }
+  const slots: [number, number, number][] = [
+    [-0.21, 0.8, -0.2],
+    [0.21, 0.8, -0.2],
+    [-0.21, 0.8, 0.21],
+    [0.21, 0.8, 0.21],
+    [0, 0.97, 0],
+  ];
+  slots.forEach(([x, y, z], i) => {
+    const m = buildIng(ing, "raw");
+    m.scale.setScalar(ing === "noodle" ? 1.15 : 1.05);
+    g.add(at(m, x, y, z, 0, hash(i) * 6, 0));
+  });
+  return g;
+}
+
+function crateBody() {
+  const g = group(
+    at(box(0.98, 0.8, 0.98, 0xdba968, 0.03), 0, 0.4, 0),
+    at(box(0.86, 0.02, 0.86, 0x6b4526, 0.005), 0, 0.805, 0),
+  );
+  for (const y of [0.2, 0.47, 0.72]) {
+    g.add(at(box(1.0, 0.035, 1.0, 0xb07f47, 0.01), 0, y, 0));
+  }
+  for (const [x, z] of [
+    [-0.47, -0.47],
+    [0.47, -0.47],
+    [-0.47, 0.47],
+    [0.47, 0.47],
+  ]) {
+    g.add(at(box(0.09, 0.86, 0.09, 0xa87542, 0.02), x, 0.43, z));
+  }
+  return g;
+}
+
+export function buildStation(s: Station): StationView {
+  const fixed = new THREE.Group();
+  const live = new THREE.Group();
+  const view: StationView = {
+    station: s,
+    fixed,
+    live,
+    top: 0.9,
+    flames: [],
+    burner: null,
+    wareContents: null,
+    liquid: null,
+    rackPlates: [],
+    sinkPlates: [],
+    water: null,
+    bell: null,
+    contentsKey: "",
+  };
+
+  switch (s.kind) {
+    case "counter":
+      fixed.add(counterBody(), drawerFront());
+      break;
+
+    case "board":
+      fixed.add(
+        counterBody(),
+        drawerFront(),
+        at(box(0.68, 0.05, 0.5, 0xedc891, 0.02), -0.07, 0.925, 0),
+        at(box(0.6, 0.006, 0.42, 0xf6dcae, 0.002), -0.07, 0.951, 0),
+        at(box(0.05, 0.012, 0.27, PALETTE.steel, 0.004), 0.38, 0.908, -0.04),
+        at(box(0.05, 0.034, 0.14, PALETTE.tomato, 0.012), 0.38, 0.918, 0.17),
+      );
+      view.top = 0.955;
+      break;
+
+    case "stove": {
+      fixed.add(
+        at(box(0.94, 0.1, 0.94, PALETTE.iron, 0.01), 0, 0.05, 0),
+        at(box(1, 0.73, 1, 0x7d8794, 0.035), 0, 0.465, 0),
+        at(box(1.02, 0.09, 1.02, PALETTE.iron, 0.035), 0, 0.855, 0),
+        at(box(0.66, 0.34, 0.03, 0x2a2d33, 0.02), 0, 0.36, 0.495),
+        at(box(0.5, 0.04, 0.04, PALETTE.steel, 0.015), 0, 0.57, 0.52),
+        at(cyl(0.055, 0.055, 0.05, PALETTE.tomato, 12), -0.28, 0.72, 0.5, Math.PI / 2),
+        at(cyl(0.055, 0.055, 0.05, PALETTE.tomato, 12), 0.28, 0.72, 0.5, Math.PI / 2),
+        at(cyl(0.3, 0.3, 0.012, 0x1d1f23, 24), 0, 0.905, 0),
+      );
+      // Vòng lửa: đổi màu phát sáng khi đang nấu nên cần material riêng.
+      const burner = new THREE.Mesh(
+        new THREE.TorusGeometry(0.2, 0.03, 8, 24),
+        new THREE.MeshLambertMaterial({ color: 0x55585e, emissive: 0xff5a1f, emissiveIntensity: 0 }),
+      );
+      at(burner, 0, 0.915, 0, Math.PI / 2);
+      live.add(burner);
+      view.burner = burner;
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const flame = cone(0.045, 0.14, mat(i % 2 ? 0xffc93c : 0xff7a1a, { emissive: 0xff6a00, emissiveIntensity: 0.9 }), 6);
+        at(flame, Math.cos(a) * 0.25, 0.96, Math.sin(a) * 0.25);
+        flame.visible = false;
+        live.add(flame);
+        view.flames.push(flame);
+      }
+      const contents = new THREE.Group();
+      if (s.ware === "pan") {
+        fixed.add(
+          at(cyl(0.34, 0.27, 0.075, 0x3b3f47, 26), 0, 0.955, 0),
+          at(cyl(0.305, 0.305, 0.01, 0x24262b, 24), 0, 0.99, 0),
+          at(torus(0.33, 0.016, 0x4a4f59, Math.PI * 2, 28), 0, 0.993, 0, Math.PI / 2),
+          at(box(0.085, 0.04, 0.36, 0x23252a, 0.016), 0, 0.975, 0.47),
+        );
+        contents.position.set(0, 0.995, 0);
+      } else {
+        fixed.add(
+          at(cyl(0.31, 0.29, 0.34, 0x5f86b8, 26), 0, 1.085, 0),
+          at(torus(0.305, 0.022, 0x8fb0d9, Math.PI * 2, 28), 0, 1.255, 0, Math.PI / 2),
+          at(box(0.1, 0.05, 0.16, 0x33373f, 0.02), -0.36, 1.17, 0),
+          at(box(0.1, 0.05, 0.16, 0x33373f, 0.02), 0.36, 1.17, 0),
+        );
+        const liquid = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.285, 0.285, 0.02, 24),
+          new THREE.MeshLambertMaterial({ color: 0x9bd3ee }),
+        );
+        at(liquid, 0, 1.2, 0);
+        live.add(liquid);
+        view.liquid = liquid;
+        contents.position.set(0, 1.21, 0);
+      }
+      live.add(contents);
+      view.wareContents = contents;
+      break;
+    }
+
+    case "sink": {
+      fixed.add(
+        at(box(0.94, 0.1, 0.94, PALETTE.woodDark, 0.01), 0, 0.05, 0),
+        at(box(1, 0.7, 1, PALETTE.wood, 0.035), 0, 0.45, 0),
+        at(box(0.8, 0.04, 0.66, 0x8d99a6, 0.01), 0, 0.72, 0.02),
+        at(box(0.13, 0.12, 1.02, PALETTE.steel, 0.03), -0.445, 0.84, 0),
+        at(box(0.13, 0.12, 1.02, PALETTE.steel, 0.03), 0.445, 0.84, 0),
+        at(box(0.8, 0.12, 0.16, PALETTE.steel, 0.03), 0, 0.84, 0.43),
+        at(box(0.8, 0.12, 0.24, PALETTE.steel, 0.03), 0, 0.84, -0.39),
+        at(cyl(0.035, 0.04, 0.3, 0xdfe5ea, 12), 0, 1.04, -0.4),
+        at(box(0.055, 0.05, 0.26, 0xdfe5ea, 0.02), 0, 1.19, -0.29),
+        at(ball(0.04, PALETTE.tomato, 1, 1, 1, 8), -0.14, 0.93, -0.4),
+        at(ball(0.04, PALETTE.sky, 1, 1, 1, 8), 0.14, 0.93, -0.4),
+      );
+      const water = new THREE.Mesh(
+        new THREE.BoxGeometry(0.78, 0.02, 0.62),
+        new THREE.MeshLambertMaterial({ color: 0x7fd3f2, transparent: true, opacity: 0.82 }),
+      );
+      at(water, 0, 0.845, 0.02);
+      live.add(water);
+      view.water = water;
+      for (let i = 0; i < 3; i++) {
+        const p = group(cyl(0.2, 0.13, 0.035, PALETTE.plate, 20), at(ball(0.05, 0x9a6b3c, 1.3, 0.2, 1, 8), 0.03, 0.02, 0.02));
+        at(p, -0.16 + i * 0.16, 0.83 + i * 0.015, 0.02 + (i % 2) * 0.06, 0.5, i, 0.25);
+        p.visible = false;
+        live.add(p);
+        view.sinkPlates.push(p);
+      }
+      break;
+    }
+
+    case "rack": {
+      // Chồng đĩa nằm trên khăn xanh: nhìn từ trên xuống là thấy ngay còn mấy cái.
+      fixed.add(
+        counterBody(),
+        drawerFront(),
+        at(box(0.8, 0.03, 0.8, 0x7fcdf5, 0.02), 0, 0.912, 0),
+        at(box(0.62, 0.032, 0.62, 0xeaf7ff, 0.02), 0, 0.914, 0),
+      );
+      for (const [x, z] of [
+        [-0.36, -0.36],
+        [0.36, -0.36],
+        [-0.36, 0.36],
+        [0.36, 0.36],
+      ]) {
+        fixed.add(at(cyl(0.022, 0.022, 0.3, PALETTE.woodDark, 6), x, 1.05, z), at(ball(0.035, PALETTE.woodLight, 1, 1, 1, 8), x, 1.21, z));
+      }
+      for (let i = 0; i < 6; i++) {
+        const p = at(buildCleanPlate(), 0, 0.93 + i * 0.045, 0);
+        live.add(p);
+        view.rackPlates.push(p);
+      }
+      view.top = 0.95;
+      break;
+    }
+
+    case "window": {
+      fixed.add(counterBody(0x6fcf73), drawerFront());
+      for (let i = 0; i < 5; i++) {
+        fixed.add(at(box(0.8, 0.012, 0.12, i % 2 ? 0xffffff : PALETTE.tomato, 0.003), 0, 0.905, -0.3 + i * 0.15));
+      }
+      const bell = group(
+        at(cyl(0.11, 0.12, 0.03, 0x8a6a1f, 14), 0, 0.015, 0),
+        at(dome(0.095, 0xffd447, 1, 14), 0, 0.03, 0),
+        at(ball(0.025, 0xfff2b0, 1, 1, 1, 8), 0, 0.13, 0),
+      );
+      at(bell, 0.3, 0.9, 0.33);
+      live.add(bell);
+      view.bell = bell;
+      view.top = 0.92;
+      break;
+    }
+
+    case "return":
+      fixed.add(
+        counterBody(0xd9e6ee),
+        drawerFront(),
+        at(cyl(0.4, 0.33, 0.13, 0x3fa9e6, 26), 0, 0.965, 0),
+        at(torus(0.395, 0.022, 0x7fcdf5, Math.PI * 2, 28), 0, 1.03, 0, Math.PI / 2),
+        at(cyl(0.36, 0.36, 0.01, 0x2f86bd, 24), 0, 1.0, 0),
+      );
+      view.top = 1.005;
+      break;
+
+    case "trash":
+      fixed.add(
+        at(cyl(0.38, 0.3, 0.78, 0x4c9b63, 22), 0, 0.39, 0),
+        at(torus(0.385, 0.03, 0x3a7d4e, Math.PI * 2, 26), 0, 0.78, 0, Math.PI / 2),
+        at(cyl(0.345, 0.345, 0.01, 0x1f2a22, 22), 0, 0.775, 0),
+        at(torus(0.345, 0.012, 0xffffff, Math.PI * 2, 26), 0, 0.5, 0, Math.PI / 2),
+        at(box(0.2, 0.16, 0.02, 0xffffff, 0.008), 0, 0.45, 0.335),
+      );
+      view.top = 0.8;
+      break;
+
+    case "crate":
+      fixed.add(crateBody(), cratePile(s.ing!));
+      break;
+  }
+
+  for (const g of [fixed, live]) {
+    g.position.set(s.c + 0.5, 0, s.r + 0.5);
+    g.rotation.y = FACE_ROT[s.face];
+  }
+  return view;
+}
