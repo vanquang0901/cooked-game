@@ -4,7 +4,7 @@ import { createContext, useContext, type ButtonHTMLAttributes, type ReactNode } 
 import { INGS, PREPS, WARES } from "../data/ingredients";
 import type { Game } from "../runtime/game";
 import { keyLabels, mouseLabels } from "../runtime/input";
-import { useHud, type Mode } from "../store";
+import { useHud, type Mode, type NetHud } from "../store";
 import type { Portion, PrepKind, WareKind } from "../types";
 import s from "./chaos.module.css";
 
@@ -132,6 +132,63 @@ export function SoundButton() {
   );
 }
 
+export function MicIcon({ on }: { on: boolean }) {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="9" y="2.5" width="6" height="11.5" rx="3" fill="currentColor" />
+      <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3.5" />
+      {!on && (
+        <>
+          <path d="M4 3.5l16 17" stroke="var(--paper)" strokeWidth="6.5" />
+          <path d="M4 3.5l16 17" />
+        </>
+      )}
+    </svg>
+  );
+}
+
+/** Một dòng cho người chơi biết voice đang thế nào. `warn`: có trục trặc cần họ làm gì đó. */
+export function voiceNote(net: NetHud): { text: string; warn: boolean } {
+  if (net.micError) return { text: net.micError, warn: true };
+  if (net.mic === "asking") return { text: "Đang chờ trình duyệt cho phép dùng mic...", warn: false };
+  const on = net.mic === "on";
+  if (net.voice === "failed") {
+    return { text: `Hai máy chưa nối được tiếng nói, có thể do mạng chặn. ${on ? "Tắt rồi bật lại mic" : "Bật mic"} để thử lại.`, warn: true };
+  }
+  const invite = "Bấm nút mic (phím V) để nói chuyện với bạn chơi.";
+  if (!net.peer) return { text: on ? "Mic đã bật. Bạn chơi vào phòng là nói chuyện được ngay." : invite, warn: false };
+  if (net.voice === "connecting") return { text: "Đang nối tiếng nói giữa hai máy...", warn: false };
+  if (net.voice === "connected") {
+    if (on && net.peerMic) return { text: "Hai bạn đang nói chuyện với nhau.", warn: false };
+    if (on) return { text: "Bạn chơi nghe được bạn rồi. Bạn ấy chưa bật mic.", warn: false };
+    return { text: "Bạn chơi đang bật mic. Bật mic của bạn (phím V) để trả lời.", warn: false };
+  }
+  return { text: on ? "Mic đã bật." : invite, warn: false };
+}
+
+/** Nút mic của chế độ online. Chấm xanh ở góc: đang nghe được người chơi kia. */
+export function MicButton() {
+  const game = useGame();
+  const mic = useHud((h) => h.net.mic);
+  const voice = useHud((h) => h.net.voice);
+  const hearing = useHud((h) => h.net.peer && h.net.peerMic && h.net.voice === "connected");
+  const on = mic === "on";
+  const busy = mic === "asking" || voice === "connecting";
+  return (
+    <button
+      type="button"
+      className={`${s.btn} ${s.round} ${on ? s.active : ""} ${busy ? s.pulse : ""} relative`}
+      onClick={() => game.toggleMic()}
+      aria-label={`${on ? "Tắt mic" : "Bật mic"}${hearing ? ". Bạn chơi đang bật mic" : ""}`}
+      aria-pressed={on}
+      title="Mic (V)"
+    >
+      <MicIcon on={on} />
+      {hearing && <i className="absolute -right-1 -top-1 block h-3.5 w-3.5 rounded-full border-2 border-[#5a3a22] bg-[#5bb85d]" />}
+    </button>
+  );
+}
+
 export const fmtTime = (t: number) => {
   const sec = Math.max(0, Math.ceil(t));
   return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
@@ -231,6 +288,14 @@ export function Controls({ mode, work = workHint(), grab = grabHint() }: { mode:
                 <span className={s.key}>{k.dash}</span>
               </Keys>
               <span>Lướt nhanh</span>
+              {mode === "online" && (
+                <>
+                  <Keys>
+                    <span className={s.key}>V</span>
+                  </Keys>
+                  <span>Bật / tắt mic</span>
+                </>
+              )}
             </div>
           </div>
         );

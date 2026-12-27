@@ -9,7 +9,7 @@ import type { ChefInput, SimEvent, TargetRef } from "../types";
 import { decodeTarget, encodeTarget, type Snapshot } from "./snapshot";
 
 /** Tăng số này khi đổi định dạng tin nhắn: hai máy khác phiên bản sẽ từ chối ghép phòng. */
-export const NET_VERSION = 4;
+export const NET_VERSION = 5;
 
 /** Số snapshot chủ phòng gửi mỗi giây. */
 export const SNAP_HZ = 15;
@@ -218,6 +218,52 @@ export class RemoteInput {
   }
 }
 
+// ---------------------------------------------------------------------- voice
+
+/**
+ * Tín hiệu bắt tay cho voice (WebRTC). Tiếng nói đi thẳng giữa hai máy; kênh phòng chỉ chở mấy tin
+ * này để hai máy tìm thấy nhau. `n` là số thứ tự cuộc gọi do chủ phòng cấp: tin của cuộc gọi cũ bị bỏ.
+ */
+export type RtcSignal =
+  /** Mic của mình đang bật hay tắt. Được gửi lại định kỳ vì kênh có thể rớt tin. */
+  | { t: "mic"; on: boolean }
+  /** (Khách) xin chủ phòng gọi lại. */
+  | { t: "want" }
+  /** (Chủ phòng) mời nối. */
+  | { t: "offer"; n: number; sdp: string }
+  /** (Khách) nhận lời. */
+  | { t: "answer"; n: number; sdp: string }
+  /** Một đường đi có thể dùng để nối hai máy. */
+  | { t: "ice"; n: number; c: RTCIceCandidateInit }
+  /** (Chủ phòng) đóng cuộc gọi. */
+  | { t: "off" };
+
+/** Mô tả cuộc gọi chỉ có tiếng dài chừng vài nghìn ký tự; dài hơn hẳn thì không phải do game gửi. */
+const SDP_MAX = 20_000;
+const CANDIDATE_MAX = 1024;
+
+export function isRtcSignal(v: unknown): v is RtcSignal {
+  if (typeof v !== "object" || v === null) return false;
+  const s = v as Record<string, unknown>;
+  switch (s.t) {
+    case "mic":
+      return typeof s.on === "boolean";
+    case "want":
+    case "off":
+      return true;
+    case "offer":
+    case "answer":
+      return isNum(s.n) && typeof s.sdp === "string" && s.sdp.length > 0 && s.sdp.length <= SDP_MAX;
+    case "ice": {
+      if (!isNum(s.n) || typeof s.c !== "object" || s.c === null) return false;
+      const c = (s.c as Record<string, unknown>).candidate;
+      return typeof c === "string" && c.length <= CANDIDATE_MAX;
+    }
+    default:
+      return false;
+  }
+}
+
 // ------------------------------------------------------------------- tin nhắn
 
 export interface SnapMsg {
@@ -245,6 +291,8 @@ export type NetMsg =
   | SnapMsg
   /** Khách xin tạm dừng hoặc chơi tiếp. */
   | { k: "pause"; from: string; on: boolean }
+  /** Tín hiệu bắt tay cho voice, đi cả hai chiều. */
+  | { k: "rtc"; from: string; d: RtcSignal }
   | { k: "bye"; from: string };
 
 const isStr = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 64;
@@ -295,6 +343,8 @@ export function parseMsg(raw: unknown): NetMsg | null {
       return isNum(m.r) && isNum(m.a) && typeof m.d === "object" && m.d !== null && Array.isArray(m.ev) ? (raw as NetMsg) : null;
     case "pause":
       return typeof m.on === "boolean" ? (raw as NetMsg) : null;
+    case "rtc":
+      return isRtcSignal(m.d) ? (raw as NetMsg) : null;
     case "bye":
       return raw as NetMsg;
     default:

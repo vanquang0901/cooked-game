@@ -71,6 +71,7 @@ export class Input {
   mode: Mode = "solo";
   onPause: (() => void) | null = null;
   onMute: (() => void) | null = null;
+  onMic: (() => void) | null = null;
   private on = false;
   private offAt = -Infinity;
   private root: HTMLElement | null = null;
@@ -127,6 +128,10 @@ export class Input {
     }
     if (e.code === "KeyM") {
       if (!e.repeat) this.onMute?.();
+      return;
+    }
+    if (e.code === "KeyV") {
+      if (!e.repeat) this.onMic?.();
       return;
     }
     if (!this.enabled) return;

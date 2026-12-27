@@ -13,6 +13,7 @@ import {
   type InputWire,
   type NetMsg,
   type RoomState,
+  type RtcSignal,
   type SnapMsg,
 } from "./protocol";
 import type { Snapshot } from "./snapshot";
@@ -36,6 +37,8 @@ export interface RoomHooks {
   snap?(msg: SnapMsg): void;
   /** (Chủ phòng) khách xin tạm dừng hoặc chơi tiếp. */
   pause?(on: boolean): void;
+  /** Tín hiệu voice từ người chơi kia. */
+  signal?(d: RtcSignal): void;
   closed?(reason: CloseReason): void;
 }
 
@@ -174,6 +177,12 @@ export class Room {
     } else if (this.status === "open") {
       this.send({ k: "skin", from: this.id, skin });
     }
+  }
+
+  /** Gửi tín hiệu voice cho người chơi kia. Chưa có ai trong phòng thì bỏ. */
+  sendSignal(d: RtcSignal) {
+    if (this.status !== "open" || !this.peerId) return;
+    this.send({ k: "rtc", from: this.id, d });
   }
 
   /** Vị trí đầu bếp của mình trong trận: chủ phòng là 0, khách là 1. */
@@ -331,6 +340,9 @@ export class Room {
       case "pause":
         this.hooks.pause?.(m.on);
         break;
+      case "rtc":
+        this.hooks.signal?.(m.d);
+        break;
     }
   }
 
@@ -370,6 +382,9 @@ export class Room {
       }
       case "snap":
         this.hooks.snap?.(m);
+        break;
+      case "rtc":
+        this.hooks.signal?.(m.d);
         break;
     }
   }
