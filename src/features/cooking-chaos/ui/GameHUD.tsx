@@ -5,7 +5,7 @@ import { CHAOS_INFO } from "../data/levels";
 import { RECIPES } from "../data/recipes";
 import { useHud, type HudState } from "../store";
 import type { RecipeId } from "../types";
-import { Art, Clock, Coin, PauseIcon, SoundButton, Star, fmtTime, useGame } from "./bits";
+import { Art, Clock, Coin, MicButton, PauseIcon, SoundButton, Star, fmtTime, useGame, voiceNote } from "./bits";
 import s from "./chaos.module.css";
 
 /** Một phiếu trên HUD. `pct` là thời gian còn lại, đã làm tròn lên từng phần trăm. */
@@ -241,10 +241,24 @@ function NetStatus() {
   );
 }
 
+/** Chơi online: báo khi voice trục trặc (mic bị chặn, hai máy không nối được tiếng nói). */
+function VoiceAlert() {
+  const online = useHud((h) => h.mode === "online" && h.net.status === "open");
+  const note = voiceNote(useHud((h) => h.net));
+  if (!online || !note.warn) return null;
+  return (
+    <div className={`${s.pill} absolute bottom-[104px] right-3 max-w-[300px] !rounded-2xl px-3 py-2 text-[12px] !leading-snug`} role="alert">
+      {note.text}
+    </div>
+  );
+}
+
 function HudButtons() {
   const game = useGame();
+  const online = useHud((h) => h.mode === "online" && h.net.status === "open");
   return (
     <div className="absolute bottom-3 right-3 flex gap-2">
+      {online && <MicButton />}
       <SoundButton />
       <button type="button" className={`${s.btn} ${s.round}`} onClick={() => game.togglePause()} aria-label="Tạm dừng" title="Tạm dừng (Esc)">
         <PauseIcon />
@@ -276,6 +290,7 @@ export function GameHUD() {
       <ChaosBanner />
       <TwistChip />
       <NetStatus />
+      <VoiceAlert />
       <HudButtons />
     </div>
   );

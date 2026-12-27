@@ -9,7 +9,7 @@ import { RECIPES } from "../data/recipes";
 import { starsOf } from "../progress";
 import { SKINS } from "../render/characters";
 import { recordKey, useHud, type Mode } from "../store";
-import { Art, Btn, Coin, Controls, LockIcon, SoundButton, Star, Stars, grabHint, prepSteps, useGame, workHint } from "./bits";
+import { Art, Btn, Coin, Controls, LockIcon, MicButton, SoundButton, Star, Stars, grabHint, prepSteps, useGame, voiceNote, workHint } from "./bits";
 import s from "./chaos.module.css";
 
 const MODE_LABEL: Record<Mode, string> = { solo: "1 người", duo: "2 người chung máy", online: "2 người online" };
@@ -153,6 +153,7 @@ function OnlineLobby() {
   }
 
   const me = net.role === "host" ? 0 : 1;
+  const voice = voiceNote(net);
   const hint =
     net.role === "guest"
       ? "Bạn đã vào phòng. Chủ phòng sẽ chọn màn và bấm bắt đầu."
@@ -183,6 +184,7 @@ function OnlineLobby() {
           }
           return <ChefCard key={seat} skin={net.skins[seat]} label={label} color={PLAYER_COLOR[seat]} onCycle={mine ? (dir) => game.cycleSkin(0, dir) : undefined} />;
         })}
+        <MicButton />
         <Btn className="text-[15px]" onClick={() => game.leaveRoom()}>
           Rời phòng
         </Btn>
@@ -190,6 +192,9 @@ function OnlineLobby() {
       <p className="m-0 text-center text-[14px] font-bold" role="status">
         {net.linkDown ? "Mạng của bạn đang chập chờn, đang nối lại..." : hint}
         {net.peer && net.rtt !== null && !net.linkDown && <span className="opacity-60"> · Độ trễ khoảng {net.rtt} ms</span>}
+      </p>
+      <p className={`m-0 text-center text-[13px] font-bold ${voice.warn ? "rounded-xl bg-[#ffe1d9] px-3 py-1.5 text-[#b5321c]" : "opacity-70"}`} role={voice.warn ? "alert" : "status"}>
+        {voice.text}
       </p>
     </div>
   );

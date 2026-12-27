@@ -15,6 +15,7 @@ import { Stage } from "../render/stage";
 import { Sim } from "../sim/world";
 import { NET_OFF, hud, recordKey, type Mode, type NetHud, type Result, type Screen } from "../store";
 import type { ChefInput, LandId, SimEvent } from "../types";
+import { Voice } from "../voice/voice";
 import { Input, keyLabels } from "./input";
 import { Overlay } from "./overlay";
 import { frameGap, frozen, targetFps } from "./pacing";
@@ -65,6 +66,8 @@ export class Game {
   private room: Room | null = null;
   /** Tăng mỗi lần tạo, vào hoặc rời phòng, để bỏ qua kết quả của thao tác cũ còn dang dở. */
   private roomTicket = 0;
+  /** Voice của phòng đang ở. Sống cùng `room`, từ phòng chờ tới hết trận. */
+  private voice: Voice | null = null;
   /** (Khách) lớp dự đoán và nội suy của trận đang chơi. */
   private view: GuestView | null = null;
   /** (Chủ phòng) phím bấm của khách. */
@@ -102,6 +105,7 @@ export class Game {
     this.input.attach(host);
     this.input.onPause = () => this.togglePause();
     this.input.onMute = () => this.toggleMute();
+    this.input.onMic = () => this.toggleMic();
     document.addEventListener("visibilitychange", this.onVisibility);
     window.addEventListener("pagehide", this.onPageHide);
 
@@ -416,6 +420,7 @@ export class Game {
       waiting: room.waiting,
       pausedBy: room.state.pausedBy,
     });
+    this.voice?.setPresent(room.status === "open" && room.peer);
     // Có người vào, rời, hoặc đổi đầu bếp lúc đang ở menu: dựng lại bếp nền cho đúng người.
     const screen = hud.get().screen;
     const idle = screen === "menu" || screen === "lands" || screen === "map" || screen === "intro";
@@ -485,10 +490,19 @@ export class Game {
         },
         snap: (msg) => this.onSnap(msg),
         pause: (on) => this.onPauseRequest(on),
+        signal: (d) => this.voice?.receive(d),
         closed: (reason) => this.onRoomClosed(reason),
       },
     });
     this.room = room;
+    const voice = new Voice({
+      role,
+      send: (sig) => room.sendSignal(sig),
+      change: (v) => {
+        if (this.voice === voice) this.setNet({ mic: v.mic, voice: v.link, peerMic: v.peerMic, micError: v.micError });
+      },
+    });
+    this.voice = voice;
     this.round = 0;
     this.finishedRound = -1;
     await room.open();
@@ -499,6 +513,10 @@ export class Game {
     this.roomTicket++;
     const room = this.room;
     this.room = null;
+    // Đóng mic và cuộc gọi trước khi chào rời phòng.
+    const voice = this.voice;
+    this.voice = null;
+    voice?.dispose();
     room?.leave();
     this.view = null;
     this.pendingSnap = null;
@@ -670,6 +688,13 @@ export class Game {
     this.sfx.setMuted(muted);
     hud.set({ muted });
     this.persist();
+  }
+
+  /** Bật hoặc tắt mic của mình. Chỉ có tác dụng khi đang ở trong phòng online. */
+  toggleMic() {
+    if (!this.voice || !this.joined) return;
+    this.click();
+    void this.voice.toggleMic();
   }
 
   private onVisibility = () => {

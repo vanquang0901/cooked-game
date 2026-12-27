@@ -14,6 +14,7 @@ import {
   parseMsg,
   type InputWire,
   type RoomState,
+  type RtcSignal,
   type SnapMsg,
 } from "./protocol";
 import { Room, type CloseReason, type Role } from "./room";
@@ -63,6 +64,7 @@ function setup() {
       inputs: [] as [number, InputWire][],
       snaps: [] as SnapMsg[],
       pauses: [] as boolean[],
+      signals: [] as RtcSignal[],
       closed: [] as CloseReason[],
     };
     const room = new Room({
@@ -82,6 +84,7 @@ function setup() {
         input: (round, d) => seen.inputs.push([round, d]),
         snap: (msg) => seen.snaps.push(msg),
         pause: (on) => seen.pauses.push(on),
+        signal: (d) => seen.signals.push(d),
         closed: (reason) => seen.closed.push(reason),
       },
     });
@@ -243,6 +246,32 @@ describe("phòng chơi: trạng thái và tin trong trận", () => {
     expect(guest.room.state.level).toBe(2);
     expect(guest.seen.snaps).toHaveLength(0);
     expect(guest.room.status).toBe("open");
+  });
+
+  it("tín hiệu voice đi cả hai chiều, và chỉ giữa hai người trong phòng", async () => {
+    const { hub, host, guest } = await joined();
+    host.room.sendSignal({ t: "offer", n: 1, sdp: "v=0" });
+    guest.room.sendSignal({ t: "answer", n: 1, sdp: "v=0" });
+    guest.room.sendSignal({ t: "ice", n: 1, c: { candidate: "candidate:1", sdpMid: "0" } });
+    expect(guest.seen.signals).toEqual([{ t: "offer", n: 1, sdp: "v=0" }]);
+    expect(host.seen.signals).toEqual([
+      { t: "answer", n: 1, sdp: "v=0" },
+      { t: "ice", n: 1, c: { candidate: "candidate:1", sdpMid: "0" } },
+    ]);
+    // Người lạ biết mã phòng chen lời mời vào kênh: cả hai máy đều bỏ qua.
+    const stranger = hub.port();
+    await stranger.open();
+    stranger.send({ k: "rtc", from: "stranger", d: { t: "offer", n: 2, sdp: "v=0" } });
+    expect(guest.seen.signals).toHaveLength(1);
+    expect(host.seen.signals).toHaveLength(2);
+  });
+
+  it("chưa có ai trong phòng thì tín hiệu voice không được gửi đi", async () => {
+    const t = setup();
+    const host = t.make("host");
+    await host.room.open();
+    host.room.sendSignal({ t: "mic", on: true });
+    expect(t.hub.log).toEqual([]);
   });
 
   it("khách xin tạm dừng, chủ phòng là người quyết định", async () => {
@@ -423,6 +452,14 @@ describe("mã phòng và kiểm tra tin nhắn", () => {
     expect(parseMsg({ k: "hello", from: "a", v: "1", skin: "cat" })).toBeNull();
     expect(parseMsg({ k: "in", from: "a", r: 1, d: "x" })).toBeNull();
     expect(parseMsg({ k: "snap", from: "a", r: 1, a: 0, d: null, ev: [] })).toBeNull();
+    expect(parseMsg({ k: "rtc", from: "a", d: { t: "mic", on: true } })).not.toBeNull();
+    expect(parseMsg({ k: "rtc", from: "a", d: { t: "ice", n: 1, c: { candidate: "" } } })).not.toBeNull();
+    expect(parseMsg({ k: "rtc", from: "a", d: { t: "mic", on: 1 } })).toBeNull();
+    expect(parseMsg({ k: "rtc", from: "a", d: { t: "offer", n: 1, sdp: "" } })).toBeNull();
+    expect(parseMsg({ k: "rtc", from: "a", d: { t: "offer", n: 1, sdp: "x".repeat(30_000) } })).toBeNull();
+    expect(parseMsg({ k: "rtc", from: "a", d: { t: "ice", n: 1, c: null } })).toBeNull();
+    expect(parseMsg({ k: "rtc", from: "a", d: { t: "hack" } })).toBeNull();
+    expect(parseMsg({ k: "rtc", from: "a" })).toBeNull();
     expect(parseMsg({ k: "la", from: "a" })).toBeNull();
     expect(parseMsg(null)).toBeNull();
     expect(parseMsg("hello")).toBeNull();
