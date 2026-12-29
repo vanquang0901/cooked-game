@@ -6,7 +6,7 @@ Next.js 16.5 (App Router, `src/`), pnpm, Supabase, deploy trên Vercel. Repo hi�
 
 ## Chạy local
 
-Cần Node 24 và pnpm 12.
+Cần Node 26 và pnpm 12.
 
 ```bash
 pnpm install
