@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { ChaosId, RecipeId } from "./types";
+import type { VoiceStatus } from "./voice/link";
+import type { MicState } from "./voice/voice";
 
 /** lands: bản đồ hành trình chọn vùng đất. map: các màn của vùng đang chọn. */
 export type Screen = "boot" | "menu" | "lands" | "map" | "intro" | "countdown" | "playing" | "paused" | "results";
@@ -50,6 +52,14 @@ export interface NetHud {
   error: string | null;
   /** Lời nhắn sau khi phòng đóng (chủ phòng rời, mất kết nối...). */
   notice: string | null;
+  /** Mic của mình. asking: đang chờ trình duyệt cho phép. */
+  mic: MicState;
+  /** Cuộc gọi voice giữa hai máy. */
+  voice: VoiceStatus;
+  /** Người chơi kia đang bật mic. */
+  peerMic: boolean;
+  /** Vì sao không bật được mic. */
+  micError: string | null;
 }
 
 export const NET_OFF: NetHud = {
@@ -65,6 +75,10 @@ export const NET_OFF: NetHud = {
   pausedBy: -1,
   error: null,
   notice: null,
+  mic: "off",
+  voice: "idle",
+  peerMic: false,
+  micError: null,
 };
 
 export interface Result {
